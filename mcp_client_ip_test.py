@@ -127,6 +127,11 @@ try:
             continue
     CSRF = {"X-Requested-With": "XMLHttpRequest"}
     call("POST", "/api/login", {"username": "admin", "password": PW}, CSRF)
+    # The MCP switches default OFF (fail-closed) on a fresh install, and the
+    # suite used to inherit whatever the developer's own database had. Turn
+    # the transport on explicitly, the way the operator's card would.
+    call("PUT", "/api/mcp/settings",
+         {"enabled": True, "http_enabled": True}, CSRF)
     CH = dict(CSRF)
     for h in OPENER.handlers:
         jar = getattr(h, "cookiejar", None)

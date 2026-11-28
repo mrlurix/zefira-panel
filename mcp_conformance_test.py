@@ -343,6 +343,10 @@ try:
                   cred).group(1)
     st, _ = call("POST", "/api/login", {"username": U, "password": P}, CSRF)
     check("the panel accepts an admin login", st == 200, st)
+    # The MCP switches default OFF (fail-closed) on a fresh install; the
+    # suite used to inherit whatever the developer's own database had.
+    call("PUT", "/api/mcp/settings",
+         {"enabled": True, "http_enabled": True}, CSRF, cookie=True)
     for row in (call("GET", "/api/api-tokens", cookie=True)[1] or []):
         if isinstance(row, dict) and row.get("name", "").startswith("mcp-cf-"):
             call("DELETE", "/api/api-tokens/%d" % row["id"], cookie=True,

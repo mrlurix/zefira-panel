@@ -324,12 +324,14 @@ if os.environ.get("ZEFIRA_README_CHILD") != "1":
            lambda t: t.replace("There are %d test suites." % TOTAL,
                                "There are %d test suites." % (TOTAL - 1), 1))
     # The split, not the total: the total is stated twice in the paragraph,
-    # so a mutation that ages one mention still leaves the other.
+    # so a mutation that ages one mention still leaves the other. Derived
+    # from the runner (like the split itself), so the proof cannot freeze
+    # at one release's number and then quietly stop applying.
     _prove("goes red without this fix: a stale live/static split",
            "[FAIL] en states the live/static split the runner has",
            "README.md",
-           lambda t: t.replace("17 hit the running panel",
-                               "18 hit the running panel", 1))
+           lambda t: t.replace("%d hit the running panel" % ONLINE,
+                               "%d hit the running panel" % (ONLINE - 1), 1))
     # The route count, which is the number that was wrong in three
     # different ways at once.
     _prove("goes red without this fix: a route count for feature_test.py",

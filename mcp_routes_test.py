@@ -137,6 +137,8 @@ try:
           _bare in (401, 403), "status %s" % _bare)
 
     # ------------------------------------------------------- settings PUT
+    st, j = call("PUT", "/api/mcp/settings",
+                 {"enabled": True, "http_enabled": True}, headers=A)
     st, j = call("PUT", "/api/mcp/settings", {"enabled": False}, headers=A)
     check("PUT /api/mcp/settings is 200", st == 200, str(st))
     check("and the write reads back immediately, so the cache was popped",

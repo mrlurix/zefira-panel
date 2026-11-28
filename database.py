@@ -563,6 +563,62 @@ class ApiToken(Base):
         }
 
 
+class TgPayment(Base):
+    """One TetraPay (Rial) purchase attempt from the reseller bot's shop.
+
+    The row is written BEFORE the payer is sent to the gateway, so a webhook
+    (or a verify call) always finds its order - and fulfillment is a single
+    status transition on this row, which is what makes the signed webhook and
+    the verify call both idempotent: whichever arrives second sees the row
+    already `delivered` and does nothing.
+    """
+
+    __tablename__ = "tg_payments"
+
+    id = Column(Integer, primary_key=True)
+    # Our unique order id, sent to TetraPay as order_id (their charset:
+    # A-Z a-z 0-9 _ . : -). Unique + indexed: the webhook looks orders up here.
+    order_id = Column(String(64), unique=True, nullable=False, index=True)
+    # TetraPay's payment token, when the link was created. Not a secret worth
+    # hashing: it is only usable together with the merchant API key.
+    gateway_token = Column(String(128), nullable=False, default="")
+    chat_id = Column(String(32), nullable=False, default="")
+    # The plan AT PURCHASE TIME (a later plan edit must not change what a
+    # pending order delivers): label, volume_gb, days, price_rial.
+    plan_label = Column(String(120), nullable=False, default="")
+    volume_gb = Column(Float, nullable=False, default=0)
+    days = Column(Integer, nullable=False, default=0)
+    amount_rial = Column(String(20), nullable=False, default="0")
+    # created -> pending -> paid -> delivered   (failed/cancelled/expired keep
+    # the gateway's terminal status; delivered is the only fulfillment state).
+    status = Column(String(16), nullable=False, default="created", index=True)
+    # Last signed webhook event id seen for this order: TetraPay retries
+    # deliveries, and this is the replay guard.
+    webhook_event_id = Column(String(128), nullable=False, default="")
+    username = Column(String(64), nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "order_id": safe_text(self.order_id),
+            "chat_id": safe_text(self.chat_id),
+            "plan_label": safe_text(self.plan_label),
+            "volume_gb": self.volume_gb,
+            "days": self.days,
+            "amount_rial": safe_text(self.amount_rial),
+            "status": safe_text(self.status),
+            "username": safe_text(self.username),
+            "created_at": (
+                self.created_at.isoformat(timespec="seconds") + "Z" if self.created_at else None
+            ),
+            "updated_at": (
+                self.updated_at.isoformat(timespec="seconds") + "Z" if self.updated_at else None
+            ),
+        }
+
+
 # Migration steps, each run in its own transaction - see init(). Built once at
 # import so the statements live in one place instead of inline in the caller.
 # `bool_ddl`/`text_ddl`/`dt_ddl` were computed from `conn.engine.dialect.name`;

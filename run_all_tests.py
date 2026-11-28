@@ -77,6 +77,12 @@ SUITES = [
     # what the panel actually wrote, so it cannot pass by comparing the
     # formatter with itself.
     ("logging_format_test.py", "the log format, plain and JSON"),
+    # The v1.15.65 Telegram Management Center, live: masked credentials,
+    # plan/message round-trips, gateway independence, the bot process
+    # lifecycle, a simulated TetraPay server (create -> signed webhook ->
+    # replay -> verify -> single delivery) and the remote deployment
+    # plumbing against a simulated SSH agent.
+    ("telegram_center_test.py", "Telegram center, TetraPay and remote deploy"),
 ]
 # Suites that need no running panel: static guards over the installer, which
 # is only ever executed on a Linux VPS (never here), and the docs site.

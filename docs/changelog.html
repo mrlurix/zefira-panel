@@ -46,6 +46,17 @@
 <h1><span class="z" data-i18n="chg.titleZ">C</span><span data-i18n="chg.titleRest">hangelog</span></h1>
 <p class="subtitle"><span data-i18n="chg.subA">What changed recently. Full commit-by-commit history lives on</span> <a href="https://github.com/mrlurix/zefira-panel/commits/main">GitHub</a> <span data-i18n="chg.subB">— and the panel itself shows incoming changes under</span> <b data-i18n="chg.updateWord">Update</b> <span data-i18n="chg.subC">before you upgrade.</span></p>
 
+<h2 id="v11565"><span>v1.15.65</span> <span data-i18n="chg.v11565">&#8212; The Telegram Management Center, TetraPay and the remote bot</span></h2>
+
+<ul>
+
+<li><b data-i18n="chg.v11565a_lead">The Telegram section became a real management center. </b><span data-i18n="chg.v11565a">Seven cards replace the two that left empty space: a bot overview with masked config checks, a bot console that starts/stops/restarts the seller bot as a panel-managed process and shows its recent output, payment management for two independent gateways with the recent TetraPay transactions, a panel-owned plan catalogue the bot reads live, operator-edited bot messages (start greeting, shop intro, purchase instructions, success/failed/support), and the credentials card - every token encrypted and never returned.</span></li>
+<li><b data-i18n="chg.v11565b_lead">TetraPay joins Telegram Stars as a second payment gateway. </b><span data-i18n="chg.v11565b">The shop's gateway switch (telegram_stars | tetrapay) never touches the other gateway's credentials. TetraPay follows the published API (api.tetra98.com/api/v1): the panel creates the Rial payment with order id and amount, the buyer pays through the gateway's Telegram bot, and fulfillment happens exactly once - only after the signed webhook (HMAC-SHA256 over t.body, replay-guarded by event id and a five-minute window) or the panel's verify call returns paid with matching amounts. The seller bot holds no gateway credentials at all.</span></li>
+<li><b data-i18n="chg.v11565c_lead">The seller bot can now be installed on its own server. </b><span data-i18n="chg.v11565c">The new Remote Bot Deployment card installs, updates, starts, stops, restarts and uninstalls the bot on a separate machine over the operator's SSH - key authentication only, host keys always verified, argv-list commands, the private key stored as a path and never its content, and the remote machine hosts only the bot and its dependencies, never the panel. Installation was tested locally with a simulated agent; a real-server deployment is documented as untested.</span></li>
+<li><b data-i18n="chg.v11565d_lead">Everything is documented in four languages and guarded by tests. </b><span data-i18n="chg.v11565d">A new live suite drives the whole flow: credentials masking, plan/message round-trips, gateway independence, the bot process lifecycle, a simulated TetraPay server exercising create → signed webhook → replay → verify → single delivery, and the remote deployment plumbing against a simulated SSH agent. The READMEs and the docs site describe the new endpoints, settings and limits in English, Persian, Chinese and Russian.</span></li>
+
+</ul>
+
 <h2 id="v11564"><span>v1.15.64</span> <span data-i18n="chg.v11564">&#8212; The Telegram bot manual</span></h2>
 
 <ul>

@@ -2862,19 +2862,144 @@ bind("#mcp-test-btn", "click", async () => {
   }
 });
 
-// ---- Telegram ----
+// ---- Telegram Management Center ----
+function tg2PlanRow(p) {
+  const tr = document.createElement("tr");
+  tr.dataset.planRow = "1";
+  const mk = (v, cls, attrs) => {
+    const td = document.createElement("td");
+    const inp = document.createElement("input");
+    inp.type = cls === "chk" ? "checkbox" : (cls === "num" ? "number" : "text");
+    if (cls === "num") { inp.min = "0"; inp.style.width = "76px"; }
+    if (attrs) for (const [k, val] of Object.entries(attrs)) inp.setAttribute(k, val);
+    if (cls === "chk") inp.checked = !!v; else inp.value = v == null ? "" : v;
+    inp.className = "tg2-plan-input";
+    td.appendChild(inp);
+    return td;
+  };
+  tr.appendChild(mk(p.label, "txt", { maxlength: 120 }));
+  tr.appendChild(mk(p.volume_gb, "num"));
+  tr.appendChild(mk(p.days, "num"));
+  tr.appendChild(mk(p.price, "num"));
+  tr.appendChild(mk(p.price_rial, "num"));
+  tr.appendChild(mk(p.enabled !== false, "chk"));
+  const td = document.createElement("td");
+  const del = document.createElement("button");
+  del.type = "button"; del.className = "btn btn-ghost"; del.textContent = "✕";
+  del.setAttribute("aria-label", "delete plan");
+  del.addEventListener("click", () => tr.remove());
+  td.appendChild(del);
+  tr.appendChild(td);
+  return tr;
+}
+
+function tg2ReadPlans() {
+  const rows = [];
+  document.querySelectorAll("tr[data-plan-row]").forEach((tr) => {
+    const inp = tr.querySelectorAll("input");
+    if (inp.length < 6) return;
+    rows.push({
+      label: inp[0].value.trim(),
+      volume_gb: parseInt(inp[1].value, 10) || 0,
+      days: parseInt(inp[2].value, 10) || 0,
+      price: parseInt(inp[3].value, 10) || 0,
+      price_rial: parseInt(inp[4].value, 10) || 0,
+      enabled: inp[5].checked
+    });
+  });
+  return rows;
+}
+
 async function loadTelegram() {
   try {
-    const tg = await api("/api/telegram");
-    $("#tg-chat").value = tg.chat_id || "";
-    // Was `t.has_token ? t("tg.hasToken") : ...` — `t` is the translation
-    // fn and `t(...)` on a boolean throws ReferenceError, swallowed by the
-    // catch below: the "token saved" hint never rendered.
-    $("#tg-hint").textContent = tg.has_token
-      ? t("tg.hasToken")
-      : t("tg.noToken");
+    const c = await api("/api/telegram/center");
+    // A. Overview
+    const ov = {
+      state: c.state === "running" ? t("tg2.stateRun") : t("tg2.stateStop"),
+      gateway: c.gateway === "tetrapay" ? t("tg2.gwTetra") : t("tg2.gwStars"),
+      plans: (c.plans || []).length
+    };
+    $("#tg2-ov-state").textContent = ov.state;
+    $("#tg2-ov-gateway").textContent = ov.gateway + (c.tetrapay_sandbox ? " · sandbox" : "");
+    $("#tg2-ov-plans").textContent = ov.plans;
+    const mark = (has) => has ? "✓" : "—";
+    const setLi = (id, has) => {
+      const li = $(id);
+      if (!li) return;
+      const b = li.querySelector("b");
+      if (b) { b.textContent = mark(has); b.style.color = has ? "var(--ok, #3ecf6e)" : "inherit"; }
+    };
+    setLi("#tg2-ov-token", c.has_token);
+    setLi("#tg2-ov-provider", c.has_provider_token);
+    setLi("#tg2-ov-shop", c.has_shop_token);
+    setLi("#tg2-ov-api", c.has_shop_api);
+    setLi("#tg2-ov-tetra", c.has_tetrapay);
+    // C. Payment
+    $("#tg2-gateway").value = c.gateway || "telegram_stars";
+    $("#tg2-tetra-callback").value = c.tetrapay_callback || "";
+    $("#tg2-tetra-sandbox").checked = !!c.tetrapay_sandbox;
+    // D. Plans
+    const tbl = document.querySelector("#tg2-plans-table");
+    if (tbl) {
+      const tb = tbl.querySelector("tbody");
+      if (tb) {
+        tb.innerHTML = "";
+        (c.plans || []).forEach((p) => tb.appendChild(tg2PlanRow(p)));
+      }
+    }
+    // E. Messages
+    const msgs = c.messages || {};
+    ["start", "shop", "howto", "success", "failed", "support"].forEach((k) => {
+      const el = $(`#tg2-m-${k}`);
+      if (el) el.value = msgs[k] || "";
+    });
+    // F. Credentials (masked: booleans only)
+    try {
+      const tg = await api("/api/telegram");
+      $("#tg-chat").value = tg.chat_id || "";
+      $("#tg-hint").textContent = tg.has_token ? t("tg.hasToken") : t("tg.noToken");
+      $("#tg2-panel-url").value = tg.shop_panel_url || "";
+    } catch (_) {}
+    // G. Remote
+    const r = c.remote || {};
+    $("#tg2-remote-mode").value = r.mode || "local";
+    $("#tg2-r-host").value = r.host || "";
+    $("#tg2-r-port").value = r.port || 22;
+    $("#tg2-r-user").value = r.user || "";
+    $("#tg2-r-key").value = r.key_path || "";
+    $("#tg2-r-dir").value = r.bot_dir || "/opt/zefira-bot";
+    // Transactions
+    try {
+      const tx = await api("/api/telegram/transactions");
+      const body = document.querySelector("#tg2-tx-table");
+      if (body) {
+        const tb = body.querySelector("tbody");
+        if (tb) {
+          tb.innerHTML = "";
+          (tx.items || []).slice(0, 8).forEach((row) => {
+            const tr = document.createElement("tr");
+            [row.order_id, row.plan_label, row.amount_rial, row.status, (row.created_at || "").replace("T", " ").slice(0, 16)].forEach((v) => {
+              const td = document.createElement("td");
+              td.textContent = v == null ? "" : String(v);
+              td.style.maxWidth = "160px"; td.style.overflow = "hidden"; td.style.textOverflow = "ellipsis";
+              tr.appendChild(td);
+            });
+            tb.appendChild(tr);
+          });
+        }
+      }
+      const stEl = $("#tg2-tx-stats");
+      if (stEl) {
+        const s = tx.stats || {};
+        stEl.textContent = t("tg2.txStats", {
+          delivered: s.delivered || 0, paid: s.paid || 0,
+          pending: (s.pending || 0) + (s.created || 0), expired: s.expired || 0
+        });
+      }
+    } catch (_) {}
   } catch (_) {}
 }
+
 bind("#tg-save-btn", "click", async () => {
   try {
     await api("/api/telegram", {
@@ -2891,6 +3016,149 @@ bind("#tg-test-btn", "click", async () => {
     await api("/api/telegram/test", { method: "POST", body: {} });
     toast(t("msg.tgSent"));
   } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+
+// B. Bot console
+bind("#tg2-start", "click", async () => {
+  try {
+    const r = await api("/api/telegram/bot/start", { method: "POST", body: {} });
+    toast(r.already_running ? t("tg2.alreadyRun") : t("tg2.started"));
+    loadTelegram();
+  } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+bind("#tg2-stop", "click", async () => {
+  try {
+    await api("/api/telegram/bot/stop", { method: "POST", body: {} });
+    toast(t("tg2.stoppedToast"));
+    loadTelegram();
+  } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+bind("#tg2-restart", "click", async () => {
+  if (!confirm(t("tg2.cfmRestart"))) return;
+  try {
+    await api("/api/telegram/bot/restart", { method: "POST", body: {} });
+    toast(t("tg2.restarted"));
+    loadTelegram();
+  } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+bind("#tg2-send", "click", async () => {
+  try {
+    await api("/api/telegram/bot/send", { method: "POST", body: { message: $("#tg2-send-text").value.trim() || "Zefira test ✓" } });
+    toast(t("msg.tgSent"));
+  } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+
+// C. Payment settings
+bind("#tg2-pay-save", "click", async () => {
+  try {
+    await api("/api/telegram/shop", {
+      method: "PUT",
+      body: { gateway: $("#tg2-gateway").value }
+    });
+    await api("/api/telegram/credentials", {
+      method: "PUT",
+      body: {
+        provider_token: $("#tg2-provider-token").value.trim(),
+        tetrapay_token: $("#tg2-tetra-token").value.trim(),
+        tetrapay_webhook_key: $("#tg2-tetra-webhook").value.trim(),
+        tetrapay_callback: $("#tg2-tetra-callback").value.trim(),
+        tetrapay_sandbox: $("#tg2-tetra-sandbox").checked ? "1" : "0"
+      }
+    });
+    $("#tg2-provider-token").value = "";
+    $("#tg2-tetra-token").value = "";
+    $("#tg2-tetra-webhook").value = "";
+    toast(t("tg2.paySaved"));
+    loadTelegram();
+  } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+
+// D. Plans
+bind("#tg2-plan-add", "click", () => {
+  const tbl = document.querySelector("#tg2-plans-table");
+  if (!tbl) return;
+  const tb = tbl.querySelector("tbody");
+  if (tb) tb.appendChild(tg2PlanRow({ label: "", volume_gb: 10, days: 30, price: 30, price_rial: 0, enabled: true }));
+});
+bind("#tg2-plans-save", "click", async () => {
+  const rows = tg2ReadPlans();
+  if (rows.some((r) => !r.label)) { toast(t("tg2.planNeedLabel"), false); return; }
+  try {
+    await api("/api/telegram/shop", { method: "PUT", body: { plans: rows } });
+    toast(t("tg2.plansSaved"));
+    loadTelegram();
+  } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+
+// E. Messages
+bind("#tg2-msg-save", "click", async () => {
+  const messages = {};
+  ["start", "shop", "howto", "success", "failed", "support"].forEach((k) => {
+    messages[k] = $(`#tg2-m-${k}`).value;
+  });
+  try {
+    await api("/api/telegram/shop", { method: "PUT", body: { messages } });
+    toast(t("tg2.msgSaved"));
+    loadTelegram();
+  } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+
+// F. Seller credentials
+bind("#tg2-cred-save", "click", async () => {
+  try {
+    await api("/api/telegram/credentials", {
+      method: "PUT",
+      body: {
+        shop_bot_token: $("#tg2-shop-token").value.trim(),
+        shop_panel_url: $("#tg2-panel-url").value.trim(),
+        shop_api_token: $("#tg2-api-token").value.trim()
+      }
+    });
+    $("#tg2-shop-token").value = "";
+    $("#tg2-api-token").value = "";
+    toast(t("tg2.credSaved"));
+    loadTelegram();
+  } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+
+// G. Remote deployment
+bind("#tg2-remote-save", "click", async () => {
+  try {
+    await api("/api/telegram/remote", {
+      method: "PUT",
+      body: {
+        mode: $("#tg2-remote-mode").value,
+        host: $("#tg2-r-host").value.trim(),
+        port: parseInt($("#tg2-r-port").value, 10) || 22,
+        user: $("#tg2-r-user").value.trim(),
+        key_path: $("#tg2-r-key").value.trim(),
+        bot_dir: $("#tg2-r-dir").value.trim() || "/opt/zefira-bot"
+      }
+    });
+    toast(t("tg2.remoteSaved"));
+    loadTelegram();
+  } catch (err) { if (err.message !== "auth") toast(err.message, false); }
+});
+
+const TG2_REMOTE_ACTIONS = ["install", "update", "start", "stop", "restart", "status", "logs", "uninstall"];
+TG2_REMOTE_ACTIONS.forEach((action) => {
+  bind(`#tg2-r-${action}`, "click", async () => {
+    if (action === "uninstall" && !confirm(t("tg2.cfmUninstall"))) return;
+    if (action === "install" && !confirm(t("tg2.cfmInstall"))) return;
+    const hint = $("#tg2-remote-hint");
+    const out = $("#tg2-r-out");
+    if (hint) hint.textContent = t("tg2.remoteWorking");
+    try {
+      const r = await api("/api/telegram/remote/action", { method: "POST", body: { action } });
+      if (out) out.textContent = (r.output || r.error || (r.ok ? "ok" : "failed")).slice(-4000);
+      if (hint) hint.textContent = r.ok ? t("tg2.remoteDone") : t("tg2.remoteFail");
+      toast(r.ok ? t("tg2.remoteDone") : (r.error || t("tg2.remoteFail")), !!r.ok);
+    } catch (err) {
+      if (hint) hint.textContent = "";
+      if (out && err.message) out.textContent = err.message;
+      if (err.message !== "auth") toast(err.message, false);
+    }
+  });
 });
 
 // ---- SSL certificate ----

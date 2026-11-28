@@ -34,13 +34,13 @@ curl -fsSL https://raw.githubusercontent.com/mrlurix/zefira-panel/main/install.s
 ```bash
 d="$(mktemp -d)"                       # پوشه‌ای خصوصی که فقط خودتان می‌خوانید
 curl -fsSL -o "$d/install.sh" \
-  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.64/install.sh
+  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.65/install.sh
 less "$d/install.sh"
 sudo bash "$d/install.sh"
 rm -rf "$d"
 ```
 
-> هر دو کار می‌کنند. حالت یک‌خطی هرچه upstream در آن لحظه سرو می‌دهد را مستقیم به یک shell ریشه می‌فرستد، پس اگر برایتان مهم است که **چه** کدی به‌عنوان root اجرا شود، حالت دوم را به کار ببرید: در پوشه‌ای فرود می‌آید که `mktemp` همین الان برای شما ساخته (یک مسیر ثابت مثل `/tmp/zefira-inst` را کاربر محلی دیگری می‌تواند از قبل ساخته باشد و `mkdir -p` بی‌سروصدا روی پوشه‌ای که مالکش نیست موفق می‌شود)، و تگ `v1.15.64` خودِ نصب‌کننده را pin می‌کند.
+> هر دو کار می‌کنند. حالت یک‌خطی هرچه upstream در آن لحظه سرو می‌دهد را مستقیم به یک shell ریشه می‌فرستد، پس اگر برایتان مهم است که **چه** کدی به‌عنوان root اجرا شود، حالت دوم را به کار ببرید: در پوشه‌ای فرود می‌آید که `mktemp` همین الان برای شما ساخته (یک مسیر ثابت مثل `/tmp/zefira-inst` را کاربر محلی دیگری می‌تواند از قبل ساخته باشد و `mkdir -p` بی‌سروصدا روی پوشه‌ای که مالکش نیست موفق می‌شود)، و تگ `v1.15.65` خودِ نصب‌کننده را pin می‌کند.
 >
 > سپس نصب‌کننده کد پنل را از تگ انتشاری که همراهش می‌آید clone می‌کند. اگر می‌خواهید سخت‌گیرانه‌تر pin کنید و کامیت دقیق را نام ببرید:
 >
@@ -114,7 +114,7 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000 --no-server-header --no-
 ### اجرای تست‌ها
 
 [مجموعه‌های تست](#اجرای-تستها) از بیرون به پنل در حال اجرا ضربه می‌زنند. پنل را بالا بیاورید، سپس هرکدام را اجرا کنید (بین مجموعه‌ها پنل را ری‌استارت کنید). برای اجرای همه با هم: `python run_all_tests.py admin YOURPASS`. مجموعه‌ها مستقل از ترتیب‌اند و در پایان همه به تنظیمات پیش‌فرض کارخانه برمی‌گردند.
-در مجموع 61 مجموعهٔ تست هست: 17 تا زنده که به پنل در حال اجرا نیاز دارند و 44 تا ایستا که به چیزی نیاز ندارند.
+در مجموع 62 مجموعهٔ تست هست: 18 تا زنده که به پنل در حال اجرا نیاز دارند و 44 تا ایستا که به چیزی نیاز ندارند.
 
 
 **فهرست کامل مجموعه‌ها و آنچه پوشش می‌دهند**
@@ -133,6 +133,7 @@ python panel_sections_test.py http://127.0.0.1:8000 admin YOURPASS  # بخش‌�
 python security_audit_test.py http://127.0.0.1:8000 admin YOURPASS
 python mcp_routes_test.py      http://127.0.0.1:8000 admin YOURPASS   # the MCP panel routes, end to end
 python mcp_conformance_test.py http://127.0.0.1:8000 admin YOURPASS   # MCP conformance, real SDK, both transports  # ممیزی امنیتی
+python telegram_center_test.py http://127.0.0.1:8000 admin YOURPASS   # مرکز تلگرام، تتراپی، استقرار راه دور
 python settings_cards_test.py http://127.0.0.1:8000 admin YOURPASS  # هر کارت تنظیمات، سرتاسری
 ```
 

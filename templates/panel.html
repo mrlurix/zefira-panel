@@ -614,10 +614,95 @@
 
 
     <section id="section-telegram" class="section">
+      <p class="hint mt-0" data-i18n="tg2.intro">Telegram Management Center: the notification bot, your reseller shop (Stars + TetraPay), bot messages and plans, and the bot process — local or on its own server.</p>
+
       <div class="settings-grid">
+        <!-- A. Bot Overview -->
         <div class="card form-card">
-          <div class="card-head"><h2 data-i18n="tg.title">Telegram Notifications</h2></div>
-          <p class="hint mt-0" data-i18n="tg.hint">Get notified on user create/delete and brute-force lockouts. Create a bot with @BotFather, then send your new bot any message once.</p>
+          <div class="card-head"><h2 data-i18n="tg2.overviewTitle">Bot Overview</h2></div>
+          <ul class="sec-list" id="tg2-overview">
+            <li><span data-i18n="tg2.ovState">Process</span>: <b id="tg2-ov-state">—</b></li>
+            <li><span data-i18n="tg2.ovGateway">Payment gateway</span>: <b id="tg2-ov-gateway">—</b></li>
+            <li><span data-i18n="tg2.ovPlans">Plans in the shop</span>: <b id="tg2-ov-plans">0</b></li>
+            <li id="tg2-ov-token"><span data-i18n="tg2.ovToken">Notification bot token</span>: <b>—</b></li>
+            <li id="tg2-ov-provider"><span data-i18n="tg2.ovProvider">Stars provider token</span>: <b>—</b></li>
+            <li id="tg2-ov-shop"><span data-i18n="tg2.ovShop">Seller bot token</span>: <b>—</b></li>
+            <li id="tg2-ov-api"><span data-i18n="tg2.ovApi">Panel API token for the bot</span>: <b>—</b></li>
+            <li id="tg2-ov-tetra"><span data-i18n="tg2.ovTetra">TetraPay API key</span>: <b>—</b></li>
+          </ul>
+          <p class="hint" data-i18n="tg2.overviewHint">Configured items show a check mark; everything else points at the card you fix it in.</p>
+        </div>
+
+        <!-- B. Bot Console -->
+        <div class="card form-card">
+          <div class="card-head"><h2 data-i18n="tg2.consoleTitle">Bot Console</h2></div>
+          <p class="hint mt-0" data-i18n="tg2.consoleHint">Run the seller bot as a managed process of this panel (local mode), send it a test message and read its recent output.</p>
+          <div class="reality-actions">
+            <button type="button" id="tg2-start" class="btn btn-primary" data-i18n="tg2.start">Start bot</button>
+            <button type="button" id="tg2-stop" class="btn btn-ghost" data-i18n="tg2.stop">Stop bot</button>
+            <button type="button" id="tg2-restart" class="btn btn-ghost" data-i18n="tg2.restart">Restart bot</button>
+          </div>
+          <label class="field"><span data-i18n="tg2.sendLabel">Send test message to your chat</span><input type="text" id="tg2-send-text" maxlength="200" placeholder="Zefira test"></label>
+          <button type="button" id="tg2-send" class="btn btn-ghost" data-i18n="tg2.send">Send test message</button>
+          <p class="hint" id="tg2-console-hint"></p>
+          <label class="field"><span data-i18n="tg2.logLabel">Recent bot output</span></label>
+          <pre class="audit-list" id="tg2-log" style="max-height:180px;overflow:auto;">—</pre>
+        </div>
+
+        <!-- C. Payment Management -->
+        <div class="card form-card">
+          <div class="card-head"><h2 data-i18n="tg2.payTitle">Payment Management</h2></div>
+          <p class="hint mt-0" data-i18n="tg2.payHint">Two independent gateways. Telegram Stars bills in Stars (XTR); TetraPay bills in Rial and only delivers after its signed webhook or a verify call confirms the payment.</p>
+          <label class="field"><span data-i18n="tg2.gateway">Active gateway</span>
+            <select id="tg2-gateway">
+              <option value="telegram_stars" data-i18n="tg2.gwStars">Telegram Stars</option>
+              <option value="tetrapay" data-i18n="tg2.gwTetra">TetraPay (Rial)</option>
+            </select>
+          </label>
+          <label class="field"><span data-i18n="tg2.providerToken">Stars provider token (BotFather → Payments; kept encrypted, empty = keep current)</span><input type="password" id="tg2-provider-token" spellcheck="false"></label>
+          <label class="field"><span data-i18n="tg2.tetraToken">TetraPay API key (dash.tetra98.com; kept encrypted, empty = keep current)</span><input type="password" id="tg2-tetra-token" spellcheck="false"></label>
+          <label class="field"><span data-i18n="tg2.tetraWebhook">TetraPay webhook key (signs the payment webhook; kept encrypted, empty = keep current)</span><input type="password" id="tg2-tetra-webhook" spellcheck="false"></label>
+          <label class="field"><span data-i18n="tg2.tetraCallback">TetraPay callback URL (https, on the domain registered with the gateway)</span><input type="text" id="tg2-tetra-callback" placeholder="https://panel.example.com/tetra-callback" dir="ltr" spellcheck="false"></label>
+          <label class="proto-check wide"><input type="checkbox" id="tg2-tetra-sandbox"><span data-i18n="tg2.tetraSandbox">TetraPay sandbox (api.sandbox.tetra98.com — test payments, no real money; enable it in the TetraPay dashboard first)</span></label>
+          <button type="button" id="tg2-pay-save" class="btn btn-primary" data-i18n="tg2.paySave">Save payment settings</button>
+          <div class="sep"></div>
+          <label class="field"><span data-i18n="tg2.txLabel">Recent TetraPay transactions</span></label>
+          <div class="table-wrap"><table id="tg2-tx-table"><thead><tr>
+            <th data-i18n="tg2.txOrder">Order</th><th data-i18n="tg2.txPlan">Plan</th><th data-i18n="tg2.txAmount">Rial</th><th data-i18n="tg2.txStatus">Status</th><th data-i18n="tg2.txWhen">Created</th>
+          </tr></thead><tbody></tbody></table></div>
+          <p class="hint" id="tg2-tx-stats"></p>
+        </div>
+
+        <!-- D. Shop and Plans -->
+        <div class="card form-card">
+          <div class="card-head"><h2 data-i18n="tg2.plansTitle">Shop &amp; Plans</h2></div>
+          <p class="hint mt-0" data-i18n="tg2.plansHint">The panel owns the catalogue — the bot reads it live. Price is in Telegram Stars; the Rial price is what TetraPay charges (a plan without a Rial price is hidden from TetraPay billing).</p>
+          <div class="table-wrap"><table id="tg2-plans-table"><thead><tr>
+            <th data-i18n="tg2.pLabel">Label</th><th data-i18n="tg2.pVol">GB</th><th data-i18n="tg2.pDays">Days</th><th data-i18n="tg2.pStars">Stars</th><th data-i18n="tg2.pRial">Rial</th><th data-i18n="tg2.pOn">On</th><th></th>
+          </tr></thead><tbody></tbody></table></div>
+          <div class="reality-actions">
+            <button type="button" id="tg2-plan-add" class="btn btn-ghost" data-i18n="tg2.planAdd">Add plan</button>
+            <button type="button" id="tg2-plans-save" class="btn btn-primary" data-i18n="tg2.plansSave">Save plans</button>
+          </div>
+        </div>
+
+        <!-- E. Bot Messages -->
+        <div class="card form-card">
+          <div class="card-head"><h2 data-i18n="tg2.msgTitle">Bot Messages</h2></div>
+          <p class="hint mt-0" data-i18n="tg2.msgHint">What the bot says. {link} in the success message is replaced with the customer's subscription link. Saved texts are used by both gateways.</p>
+          <label class="field"><span data-i18n="tg2.mStart">/start welcome</span><textarea id="tg2-m-start" rows="2" maxlength="2000"></textarea></label>
+          <label class="field"><span data-i18n="tg2.mShop">Shop introduction (/buy prompt)</span><textarea id="tg2-m-shop" rows="2" maxlength="2000"></textarea></label>
+          <label class="field"><span data-i18n="tg2.mHowto">Purchase instructions (after choosing a plan)</span><textarea id="tg2-m-howto" rows="2" maxlength="2000"></textarea></label>
+          <label class="field"><span data-i18n="tg2.mSuccess">Successful payment message ({link} = subscription link)</span><textarea id="tg2-m-success" rows="3" maxlength="2000"></textarea></label>
+          <label class="field"><span data-i18n="tg2.mFailed">Failed payment message</span><textarea id="tg2-m-failed" rows="2" maxlength="2000"></textarea></label>
+          <label class="field"><span data-i18n="tg2.mSupport">Support information</span><textarea id="tg2-m-support" rows="2" maxlength="2000"></textarea></label>
+          <button type="button" id="tg2-msg-save" class="btn btn-primary" data-i18n="tg2.msgSave">Save messages</button>
+        </div>
+
+        <!-- F. Telegram Bot Credentials -->
+        <div class="card form-card">
+          <div class="card-head"><h2 data-i18n="tg.credTitle">Bot Credentials</h2></div>
+          <p class="hint mt-0" data-i18n="tg2.credHint">Notification bot and the seller bot's connection to this panel. Tokens are masked: they are stored encrypted and never shown or returned again.</p>
           <label class="field"><span data-i18n="tg.token">Bot token (kept encrypted, empty = keep current)</span><input type="password" id="tg-token" placeholder="123456:ABC-DEF..." spellcheck="false"></label>
           <label class="field"><span data-i18n="tg.chat">Chat ID (from @userinfobot) or @channel</span><input type="text" id="tg-chat" placeholder="123456789" spellcheck="false"></label>
           <div class="reality-actions">
@@ -625,11 +710,50 @@
             <button type="button" id="tg-test-btn" class="btn btn-ghost" data-i18n="tg.testBtn">Send Test</button>
           </div>
           <p class="hint" id="tg-hint"></p>
+          <div class="sep"></div>
+          <label class="field"><span data-i18n="tg2.shopToken">Seller bot token (the shop's own @BotFather bot; kept encrypted, empty = keep current)</span><input type="password" id="tg2-shop-token" spellcheck="false"></label>
+          <label class="field"><span data-i18n="tg2.panelUrl">Panel URL the seller bot serves (https)</span><input type="text" id="tg2-panel-url" placeholder="https://panel.example.com" dir="ltr" spellcheck="false"></label>
+          <label class="field"><span data-i18n="tg2.apiToken">Panel API token for the bot (scope “bot”; kept encrypted, empty = keep current)</span><input type="password" id="tg2-api-token" spellcheck="false"></label>
+          <button type="button" id="tg2-cred-save" class="btn btn-primary" data-i18n="tg2.credSave">Save credentials</button>
         </div>
 
+        <!-- G. Remote deployment -->
         <div class="card form-card">
-          <div class="card-head"><h2 data-i18n="tg.sellTitle">Your Own Bot (Reseller Shop)</h2></div>
-          <p class="hint mt-0" data-i18n="tg.sellHint">Run a reseller shop on your own Telegram bot: create a bot with @BotFather, add a bot-scoped API token (Developer API → API Tokens → Bot scope), point the example bot at your panel, then add your payment step before creating the customer.</p>
+          <div class="card-head"><h2 data-i18n="tg2.remoteTitle">Remote Bot Deployment</h2></div>
+          <p class="hint mt-0" data-i18n="tg2.remoteHint">Host the seller bot on a separate server — only the bot and its dependencies are installed there, never this panel. Key-based SSH only, host keys are always verified.</p>
+          <label class="field"><span data-i18n="tg2.mode">Deployment mode</span>
+            <select id="tg2-remote-mode">
+              <option value="local" data-i18n="tg2.modeLocal">Local bot (this server)</option>
+              <option value="remote" data-i18n="tg2.modeRemote">Remote bot (separate server)</option>
+            </select>
+          </label>
+          <div class="field-row">
+            <label class="field"><span data-i18n="tg2.rHost">Remote host</span><input type="text" id="tg2-r-host" placeholder="bot.example.com" dir="ltr" spellcheck="false"></label>
+            <label class="field"><span data-i18n="tg2.rPort">SSH port</span><input type="number" id="tg2-r-port" min="1" max="65535" value="22"></label>
+          </div>
+          <div class="field-row">
+            <label class="field"><span data-i18n="tg2.rUser">SSH user</span><input type="text" id="tg2-r-user" placeholder="deploy" dir="ltr" spellcheck="false"></label>
+            <label class="field"><span data-i18n="tg2.rKey">Private key path on THIS server (never its content)</span><input type="text" id="tg2-r-key" placeholder="/home/deploy/.ssh/id_ed25519" dir="ltr" spellcheck="false"></label>
+          </div>
+          <label class="field"><span data-i18n="tg2.rDir">Bot directory on the remote server</span><input type="text" id="tg2-r-dir" placeholder="/opt/zefira-bot" dir="ltr" spellcheck="false"></label>
+          <button type="button" id="tg2-remote-save" class="btn btn-primary" data-i18n="tg2.remoteSave">Save deployment settings</button>
+          <div class="sep"></div>
+          <div class="reality-actions">
+            <button type="button" id="tg2-r-install" class="btn btn-primary" data-i18n="tg2.rInstall">Install bot</button>
+            <button type="button" id="tg2-r-update" class="btn btn-ghost" data-i18n="tg2.rUpdate">Update bot</button>
+            <button type="button" id="tg2-r-start" class="btn btn-ghost" data-i18n="tg2.rStart">Start</button>
+            <button type="button" id="tg2-r-stop" class="btn btn-ghost" data-i18n="tg2.rStop">Stop</button>
+            <button type="button" id="tg2-r-restart" class="btn btn-ghost" data-i18n="tg2.rRestart">Restart</button>
+          </div>
+          <div class="reality-actions">
+            <button type="button" id="tg2-r-status" class="btn btn-ghost" data-i18n="tg2.rStatus">Check status</button>
+            <button type="button" id="tg2-r-logs" class="btn btn-ghost" data-i18n="tg2.rLogs">Remote logs</button>
+            <button type="button" id="tg2-r-uninstall" class="btn btn-ghost" data-i18n="tg2.rUninstall">Uninstall bot</button>
+          </div>
+          <p class="hint" id="tg2-remote-hint"></p>
+          <label class="field"><span data-i18n="tg2.rOutLabel">Remote output</span></label>
+          <pre class="audit-list" id="tg2-r-out" style="max-height:180px;overflow:auto;">—</pre>
+          <p class="hint" data-i18n="tg2.remoteWarn">The remote machine must be a Linux server with systemd. This panel's install was tested locally with a simulated agent; verify a real server deployment by checking the status and logs after install.</p>
         </div>
       </div>
     </section>

@@ -197,6 +197,92 @@ class TelegramSettingsIn(BaseModel):
 
     bot_token: str = Field(default="", max_length=120, pattern=r"^(?:|\d+:[A-Za-z0-9_-]{1,100})\z")
     chat_id: str = Field(default="", max_length=40, pattern=r"^(?:|@?[a-zA-Z0-9_]{4,64}|[-0-9]{3,25})\z")
+    # Which payment gateway the reseller shop bills through: telegram_stars
+    # (Telegram Stars via TG_PROVIDER_TOKEN) or tetrapay (the third-party
+    # payment gateway). None means "not sent" - the live form always sends a
+    # value and the field default keeps a bare PUT honest.
+    gateway: Optional[str] = Field(default=None, max_length=40, pattern=r"^(?:telegram_stars|tetrapay)\z")
+
+
+class TelegramShopIn(BaseModel):
+    """The reseller shop's own configuration the panel owns and the seller
+    bot reads: which payment gateway bills /buy, which plans it offers and
+    which texts it shows. None on every field means "not sent", so a partial
+    PUT (the shape the plan editor sends) cannot wipe the rest."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    gateway: Optional[str] = Field(default=None, max_length=40, pattern=r"^(?:telegram_stars|tetrapay)\z")
+    plans: Optional[list] = Field(default=None)
+    # Operator-edited bot texts, keyed: start, shop, howto, success, failed,
+    # support. Only the keys present are written; unknown keys are ignored
+    # (the endpoint validates this again before storing).
+    messages: Optional[dict] = Field(default=None)
+
+
+class TelegramCredentialsIn(BaseModel):
+    """Write-only Telegram shop credentials. Every field is optional and
+    omitted = keep current, "" = clear. Nothing here is ever returned: the
+    GET shape only reports `has_*` booleans. The TetraPay API key and the
+    Stars provider token are DIFFERENT credentials for DIFFERENT gateways and
+    never overwrite each other."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    # Telegram Stars provider token from @BotFather (Payments 2.0). Characters
+    # are unrestricted (BotFather mints opaque tokens), only length is capped.
+    provider_token: Optional[str] = Field(default=None, max_length=200)
+    # The seller bot's own token (a second bot dedicated to the shop).
+    shop_bot_token: Optional[str] = Field(default=None, max_length=120)
+    # Where the seller bot finds the panel (https, no trailing path needed).
+    shop_panel_url: Optional[str] = Field(default=None, max_length=300)
+    # A bot-scoped panel API token the seller bot authenticates with.
+    shop_api_token: Optional[str] = Field(default=None, max_length=200)
+    # TetraPay merchant API key (dashboard: dash.tetra98.com).
+    tetrapay_token: Optional[str] = Field(default=None, max_length=200)
+    # TetraPay webhook signing key - the one whose HMAC signs webhooks.
+    tetrapay_webhook_key: Optional[str] = Field(default=None, max_length=200)
+    # The https callback base TetraPay requires at link creation (must be on
+    # the domain registered with the gateway, or its Telegram-bot address).
+    tetrapay_callback: Optional[str] = Field(default=None, max_length=2000)
+    # "1" or "0": use api.sandbox.tetra98.com instead of the live API.
+    tetrapay_sandbox: Optional[str] = Field(default=None, max_length=1, pattern=r"^[01]?\z")
+    # Base-url override for tests/self-hosted gateways; empty = the official one.
+    tetrapay_api: Optional[str] = Field(default=None, max_length=300)
+
+
+class TelegramOrderIn(BaseModel):
+    """The seller bot asks the panel to bill one plan through TetraPay."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    plan_idx: int = Field(ge=0, le=99)
+    # The buyer's Telegram chat id - the fulfillment message goes back there.
+    chat_id: str = Field(max_length=32, pattern=r"^[-0-9]{3,32}\z")
+
+
+class TelegramRemoteIn(BaseModel):
+    """Remote bot deployment configuration. The SSH private key is NEVER sent
+    here or stored - only the PATH of a key file on the panel's own machine;
+    the password is never accepted at all (key authentication only)."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    mode: Optional[str] = Field(default=None, max_length=10, pattern=r"^(?:local|remote)\z")
+    host: Optional[str] = Field(default=None, max_length=253, pattern=r"^(?:|[A-Za-z0-9._-]{1,253})\z")
+    port: Optional[int] = Field(default=None, ge=1, le=65535)
+    user: Optional[str] = Field(default=None, max_length=32, pattern=r"^(?:|[a-z_][a-z0-9_-]{0,31})\z")
+    # Path to a private key file ON THE PANEL SERVER. Must be absolute and
+    # look like a path; existence is checked at action time.
+    key_path: Optional[str] = Field(default=None, max_length=300)
+    # Where the bot lives on the remote server (absolute path).
+    bot_dir: Optional[str] = Field(default=None, max_length=300)
+
+
+class TelegramRemoteActionIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    action: str = Field(pattern=r"^(?:install|update|start|stop|restart|status|logs|uninstall)\z")
 
 
 class TelegramTestIn(BaseModel):

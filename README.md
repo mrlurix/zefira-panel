@@ -36,7 +36,7 @@ Prefer to read it first? Download, look, then run that exact copy:
 ```bash
 d="$(mktemp -d)"                       # a private dir only you can read
 curl -fsSL -o "$d/install.sh" \
-  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.64/install.sh
+  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.65/install.sh
 less "$d/install.sh"
 sudo bash "$d/install.sh"
 rm -rf "$d"
@@ -46,7 +46,7 @@ rm -rf "$d"
 > straight into a root shell, so if you care which code runs as root, use the
 > second form: it lands in a directory `mktemp` just created for you (a fixed
 > `/tmp/zefira-inst` could be pre-created by another local user, and `mkdir -p`
-> succeeds silently on a directory it does not own), and the `v1.15.64` tag pins
+> succeeds silently on a directory it does not own), and the `v1.15.65` tag pins
 > the installer itself.
 >
 > The installer then clones the panel source at the release tag it ships with.
@@ -150,8 +150,8 @@ same code path if you need concurrent writers.
 
 ### Running the tests
 
-There are 61 test suites. 17 hit the running panel from the outside and
-44 are static guards that need nothing running. One command runs all 61:
+There are 62 test suites. 18 hit the running panel from the outside and
+44 are static guards that need nothing running. One command runs all 62:
 
 ```bash
 python run_all_tests.py http://127.0.0.1:8000 admin YOURPASS
@@ -172,6 +172,7 @@ python settings_cards_test.py http://127.0.0.1:8000 admin YOURPASS   # every set
 python security_audit_test.py http://127.0.0.1:8000 admin YOURPASS   # security audit round 1
 python mcp_routes_test.py      http://127.0.0.1:8000 admin YOURPASS   # the MCP panel routes, end to end
 python mcp_conformance_test.py http://127.0.0.1:8000 admin YOURPASS   # MCP conformance, real SDK, both transports
+python telegram_center_test.py http://127.0.0.1:8000 admin YOURPASS   # Telegram center, TetraPay, remote deploy
 ```
 
 These need no running panel - they are static

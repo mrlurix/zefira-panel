@@ -110,7 +110,7 @@
 <h3 id="tgShopCommands" data-i18n="usr.tgShopCmd">Bot commands</h3>
 <ul>
 <li data-i18n="usr.tgShopStart">/start — the welcome message and the pointers to /buy and /my.</li>
-<li data-i18n="usr.tgShopBuy">/buy — posts the plan keyboard; the customer taps a plan and the bot sends a Telegram Stars invoice.</li>
+<li data-i18n="usr.tgShopBuy">/buy — posts the plan keyboard; the customer taps a plan and the active gateway bills it (a Telegram Stars invoice, or TetraPay's Rial payment page).</li>
 <li data-i18n="usr.tgShopMy">/my — shows the caller's own account, used volume, expiry and subscription link.</li>
 </ul>
 <p data-i18n="usr.tgShopCb">The <code>buy:&lt;n&gt;</code> callback — the plan-keyboard callback; the bot validates the plan index and sends the invoice.</p>
@@ -127,6 +127,12 @@
 <p data-i18n="usr.tgShopSetupBody">Setup has two ends. Panel side: open the Telegram Bot section, put the @BotFather token into the Bot token field and the chat ID (from @userinfobot or @channel) into Chat ID, then Save and Send Test - the panel answers with the not-configured hint until a token is stored. Seller bot side: set TELEGRAM_BOT_TOKEN, ZEFIRA_URL and ZEFIRA_API_TOKEN (scope bot) in the example bot and run it; set TG_PROVIDER_TOKEN to enable paid plans.</p>
 <h3 id="tgShopManage" data-i18n="usr.tgShopManage">Managing from within the bot</h3>
 <p data-i18n="usr.tgShopManageBody">A bot-scoped token is the management surface for the customers it created: the bot can list users, create customers and renew or top up - the same operations the panel buttons run, all audit-logged. Deletes, patches, resets, backups, restores, settings, tokens and updates answer 403 for a bot token and need the operator's own admin token, which never goes into a bot.</p>
+<h3 id="tgManagementCenter" data-i18n="usr.tg2Center">Telegram Management Center</h3>
+<p data-i18n="usr.tg2CenterBody">The Telegram section in the panel is the bot's control room: an overview of what is configured, a Bot Console that starts, stops, restarts and sends a test message to the seller bot as a panel-managed process (its recent output is shown), a Payment card, the shop's plans, the bot's messages and the credentials - all tokens masked, stored encrypted, never returned.</p>
+<h3 id="tgPayments" data-i18n="usr.tg2Pay">Payments: Stars and TetraPay</h3>
+<p data-i18n="usr.tg2PayBody">Two independent gateways. Telegram Stars bills in Stars through the provider token from @BotFather. TetraPay (tetra98.com) bills in Rial: the panel creates the payment with the merchant API key, the buyer is sent to the gateway's Telegram payment, and the order is fulfilled only after the gateway's webhook - HMAC-signed with the webhook key - or the panel's verify call confirms <code>paid</code> with matching order id and amount. Replayed webhooks are dropped, and a second confirmation can never deliver twice. The callback's own status is display-only and never trusted.</p>
+<h3 id="tgRemoteDeploy" data-i18n="usr.tg2Remote">Remote bot deployment</h3>
+<p data-i18n="usr.tg2RemoteBody">The bot can live on a separate server: switch the deployment mode to remote, give the SSH host, port, user and the PATH of a private key on the panel's machine, and press Install - the panel copies the bot files and creates a systemd service over SSH. Only key authentication is supported, host keys are always verified, no password or key content is ever stored, and the remote machine hosts only the bot and its dependencies - never this panel. Every deployment action is rate-limited and audit-logged.</p>
 
 <h2 id="mcp-ai-clients" data-i18n="usr.mcp">AI client (MCP)</h2>
 
