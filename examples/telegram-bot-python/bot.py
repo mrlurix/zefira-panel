@@ -346,8 +346,9 @@ async def _pay_tetrapay(ctx, reply_to, idx: int, messages: dict) -> bool:
 
 async def on_check(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     """The buyer pressed 'Check payment': report the order's truthful state.
-    The panel sends the link itself when a payment confirms - this only
-    reports, so it can never deliver twice."""
+    The panel sends the link itself when a payment confirms; if that message
+    was ever lost, a delivered order hands the link out again here (the same
+    link, so a repeat tap can never deliver twice)."""
     q = update.callback_query
     if update.effective_chat is None or update.effective_chat.type != "private":
         await q.answer(text=PRIVATE_ONLY, show_alert=True)
@@ -361,8 +362,15 @@ async def on_check(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     order = data.get("order") or {}
     status = str(order.get("status") or "unknown")
     if status == "delivered":
-        await update.effective_chat.send_message(
-            "Payment confirmed ✓ — the subscription link was sent to you here.")
+        sub = str(data.get("sub_token") or "")
+        if sub:
+            _g, _p, messages = await _fetch_shop()
+            link = f"{SUB_BASE}/{sub}"
+            await update.effective_chat.send_message(
+                (messages.get("success") or "Payment received!\n\n{link}").replace("{link}", link))
+        else:
+            await update.effective_chat.send_message(
+                "Payment confirmed ✓ — the subscription link was sent to you here.")
     elif status == "paid":
         await update.effective_chat.send_message(
             "Payment confirmed ✓ — preparing your account, one moment.")
