@@ -2934,6 +2934,13 @@ async function loadTelegram() {
     setLi("#tg2-ov-shop", c.has_shop_token);
     setLi("#tg2-ov-api", c.has_shop_api);
     setLi("#tg2-ov-tetra", c.has_tetrapay);
+    // B. Console log: the panel keeps a ring of the bot's recent output, so
+    // a bot that died at start shows why it died.
+    try {
+      const st = await api("/api/telegram/bot/status");
+      const logEl = $("#tg2-log");
+      if (logEl) logEl.textContent = (st.logs && st.logs.length) ? st.logs.join("\n") : "—";
+    } catch (_) {}
     // C. Payment
     $("#tg2-gateway").value = c.gateway || "telegram_stars";
     $("#tg2-tetra-callback").value = c.tetrapay_callback || "";
@@ -3055,15 +3062,20 @@ bind("#tg2-pay-save", "click", async () => {
       method: "PUT",
       body: { gateway: $("#tg2-gateway").value }
     });
+    // Omitted = keep current: an empty token field is left OUT of the body,
+    // because the API clears a credential only when the field is sent as "".
+    // Saving a callback change must never silently wipe a stored key.
+    const creds = {
+      tetrapay_callback: $("#tg2-tetra-callback").value.trim(),
+      tetrapay_sandbox: $("#tg2-tetra-sandbox").checked ? "1" : "0"
+    };
+    const putTok = (key, sel) => { const v = $(sel).value.trim(); if (v) creds[key] = v; };
+    putTok("provider_token", "#tg2-provider-token");
+    putTok("tetrapay_token", "#tg2-tetra-token");
+    putTok("tetrapay_webhook_key", "#tg2-tetra-webhook");
     await api("/api/telegram/credentials", {
       method: "PUT",
-      body: {
-        provider_token: $("#tg2-provider-token").value.trim(),
-        tetrapay_token: $("#tg2-tetra-token").value.trim(),
-        tetrapay_webhook_key: $("#tg2-tetra-webhook").value.trim(),
-        tetrapay_callback: $("#tg2-tetra-callback").value.trim(),
-        tetrapay_sandbox: $("#tg2-tetra-sandbox").checked ? "1" : "0"
-      }
+      body: creds
     });
     $("#tg2-provider-token").value = "";
     $("#tg2-tetra-token").value = "";
@@ -3106,13 +3118,15 @@ bind("#tg2-msg-save", "click", async () => {
 // F. Seller credentials
 bind("#tg2-cred-save", "click", async () => {
   try {
+    // Omitted = keep current (see the payment save): empty token fields are
+    // left out so saving the panel URL never wipes the stored tokens.
+    const creds = { shop_panel_url: $("#tg2-panel-url").value.trim() };
+    const putTok = (key, sel) => { const v = $(sel).value.trim(); if (v) creds[key] = v; };
+    putTok("shop_bot_token", "#tg2-shop-token");
+    putTok("shop_api_token", "#tg2-api-token");
     await api("/api/telegram/credentials", {
       method: "PUT",
-      body: {
-        shop_bot_token: $("#tg2-shop-token").value.trim(),
-        shop_panel_url: $("#tg2-panel-url").value.trim(),
-        shop_api_token: $("#tg2-api-token").value.trim()
-      }
+      body: creds
     });
     $("#tg2-shop-token").value = "";
     $("#tg2-api-token").value = "";

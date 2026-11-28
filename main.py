@@ -1393,6 +1393,10 @@ _TG_BOT_PROC: "subprocess.Popen | None" = None
 _TG_BOT_STATE = "stopped"
 _TG_BOT_LOGS: "list[str]" = []
 _TG_BOT_LOG_MAX = 80
+# start/stop/restart run in FastAPI's threadpool: without a lock, two
+# concurrent starts would both pass the poll() check and spawn two pollers
+# that fight over Telegram getUpdates. RLock, because restart calls both.
+_TG_BOT_LOCK = threading.RLock()
 
 # TetraPay payment gateway: the official base URL and the sandbox one from
 # the published API reference (tetra98.com/docs). The operator never writes
@@ -7202,55 +7206,57 @@ def api_telegram_bot_status(admin: Admin = Depends(require_admin)):
 @app.post("/api/telegram/bot/start")
 def api_telegram_bot_start(request: Request, admin: Admin = Depends(require_admin)):
     global _TG_BOT_PROC, _TG_BOT_STATE
-    if _TG_BOT_PROC is not None and _TG_BOT_PROC.poll() is None:
-        return {"ok": True, "state": "running", "already_running": True}
-    seller_token = decrypt_text(cached_setting("tg_shop_bot_token")) or decrypt_text(cached_setting("tg_bot_token"))
-    shop_url = cached_setting("tg_shop_panel_url") or ""
-    if not seller_token or not shop_url or not cached_setting("tg_shop_api_token"):
-        raise HTTPException(status_code=400, detail="Set the seller bot token, the panel it should serve, and the panel API token first")
-    env = dict(os.environ)
-    env["TELEGRAM_BOT_TOKEN"] = seller_token
-    env["ZEFIRA_URL"] = shop_url
-    env["ZEFIRA_API_TOKEN"] = decrypt_text(cached_setting("tg_shop_api_token"))
-    env["TG_PAY_GATEWAY"] = cached_setting("tg_payment_gateway") or "telegram_stars"
-    # The Stars provider token is its OWN credential (tg_provider_token) -
-    # never the seller bot token, never the TetraPay key. Overwriting it with
-    # either broke Stars invoices silently.
-    env["TG_PROVIDER_TOKEN"] = decrypt_text(cached_setting("tg_provider_token")) or ""
-    env["PYTHONUNBUFFERED"] = "1"
-    _TG_BOT_LOGS.clear()
-    try:
-        _TG_BOT_PROC = subprocess.Popen(
-            [sys.executable, "examples/telegram-bot-python/bot.py"],
-            cwd=os.path.dirname(os.path.abspath(__file__)),
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-        )
-    except OSError as exc:
-        _TG_BOT_STATE = "stopped"
-        raise HTTPException(status_code=500, detail=f"Could not start the bot process: {exc}")
-    _TG_BOT_STATE = "running"
-    threading.Thread(target=_tg_bot_reader, args=(_TG_BOT_PROC,), daemon=True).start()
-    with db.s() as s:
-        audit(s, "TG_BOT_START", f"pid {_TG_BOT_PROC.pid} by {admin.username}", client_ip(request))
-        s.commit()
-    return {"ok": True, "state": _TG_BOT_STATE, "pid": _TG_BOT_PROC.pid}
+    with _TG_BOT_LOCK:  # two concurrent starts must not spawn two pollers
+        if _TG_BOT_PROC is not None and _TG_BOT_PROC.poll() is None:
+            return {"ok": True, "state": "running", "already_running": True}
+        seller_token = decrypt_text(cached_setting("tg_shop_bot_token")) or decrypt_text(cached_setting("tg_bot_token"))
+        shop_url = cached_setting("tg_shop_panel_url") or ""
+        if not seller_token or not shop_url or not cached_setting("tg_shop_api_token"):
+            raise HTTPException(status_code=400, detail="Set the seller bot token, the panel it should serve, and the panel API token first")
+        env = dict(os.environ)
+        env["TELEGRAM_BOT_TOKEN"] = seller_token
+        env["ZEFIRA_URL"] = shop_url
+        env["ZEFIRA_API_TOKEN"] = decrypt_text(cached_setting("tg_shop_api_token"))
+        env["TG_PAY_GATEWAY"] = cached_setting("tg_payment_gateway") or "telegram_stars"
+        # The Stars provider token is its OWN credential (tg_provider_token) -
+        # never the seller bot token, never the TetraPay key. Overwriting it with
+        # either broke Stars invoices silently.
+        env["TG_PROVIDER_TOKEN"] = decrypt_text(cached_setting("tg_provider_token")) or ""
+        env["PYTHONUNBUFFERED"] = "1"
+        _TG_BOT_LOGS.clear()
+        try:
+            _TG_BOT_PROC = subprocess.Popen(
+                [sys.executable, "examples/telegram-bot-python/bot.py"],
+                cwd=os.path.dirname(os.path.abspath(__file__)),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            )
+        except OSError as exc:
+            _TG_BOT_STATE = "stopped"
+            raise HTTPException(status_code=500, detail=f"Could not start the bot process: {exc}")
+        _TG_BOT_STATE = "running"
+        threading.Thread(target=_tg_bot_reader, args=(_TG_BOT_PROC,), daemon=True).start()
+        with db.s() as s:
+            audit(s, "TG_BOT_START", f"pid {_TG_BOT_PROC.pid} by {admin.username}", client_ip(request))
+            s.commit()
+        return {"ok": True, "state": _TG_BOT_STATE, "pid": _TG_BOT_PROC.pid}
 
 
 @app.post("/api/telegram/bot/stop")
 def api_telegram_bot_stop(request: Request, admin: Admin = Depends(require_admin)):
     global _TG_BOT_PROC, _TG_BOT_STATE
-    already = _TG_BOT_PROC is None or _TG_BOT_PROC.poll() is not None
-    with db.s() as s:
-        audit(s, "TG_BOT_STOP", f"by {admin.username}", client_ip(request))
-        s.commit()
-    if already:
-        _TG_BOT_STATE = "stopped"
-        return {"ok": True, "state": "stopped", "already_stopped": True}
-    _tg_bot_shutdown()
-    return {"ok": True, "state": "stopped"}
+    with _TG_BOT_LOCK:
+        already = _TG_BOT_PROC is None or _TG_BOT_PROC.poll() is not None
+        with db.s() as s:
+            audit(s, "TG_BOT_STOP", f"by {admin.username}", client_ip(request))
+            s.commit()
+        if already:
+            _TG_BOT_STATE = "stopped"
+            return {"ok": True, "state": "stopped", "already_stopped": True}
+        _tg_bot_shutdown()
+        return {"ok": True, "state": "stopped"}
 
 
 @app.post("/api/telegram/bot/restart")
@@ -7369,11 +7375,24 @@ def _tg_fulfill_order(s, row: TgPayment) -> str:
     exists = s.scalar(select(VpnUser.id).where(VpnUser.username == username))
     if exists:
         # The buyer already has the reseller account (the username is derived
-        # from the chat id): reuse it instead of failing the payment.
+        # from the chat id): TOP IT UP instead of silently re-delivering the
+        # same unchanged account. The buyer just paid for THIS plan, so the
+        # volume is added and the expiry moves out by the plan's days (an
+        # expired account reactivates from now; a start-on-first-use account
+        # keeps its pending-start expiry untouched).
         user = s.get(VpnUser, exists)
+        user.volume_gb = (user.volume_gb or 0) + row.volume_gb
+        if user.is_pending_start():
+            pass  # the expiry still starts on the account's first use
+        elif user.expires_at and user.expires_at > utcnow():
+            user.expires_at = user.expires_at + timedelta(days=row.days)
+        else:
+            user.expires_at = utcnow() + timedelta(days=row.days)
         row.username = user.username
         row.status = "delivered"
         row.updated_at = utcnow()
+        audit(s, "TG_SHOP_OK", f"{row.order_id} -> {username} topped up "
+                               f"(+{row.volume_gb:g} GB, +{row.days}d)", "")
         return parse_token(user.token)
     secret_map = protocols.provision_map(["vless"], username)
     user = VpnUser(
@@ -7418,6 +7437,23 @@ def api_telegram_shop_order(data: TelegramOrderIn, request: Request, admin: Admi
     if not callback:
         raise HTTPException(status_code=400, detail="Set the TetraPay callback base first (an https address on the gateway's registered domain)")
     order_id = f"ztp.{abs(int(data.chat_id))}.{data.plan_idx}.{secrets.token_hex(4)}"
+    # The row is written BEFORE the gateway is called (status `created`), as
+    # the model's contract demands: a refusal, a timeout after the gateway
+    # already accepted, or a crash must never leave a live payment link whose
+    # order the panel cannot find - the signed webhook and the verify call
+    # always have a row to land on.
+    with db.s() as s:
+        s.add(TgPayment(
+            order_id=order_id,
+            chat_id=data.chat_id,
+            plan_label=plan["label"][:120],
+            volume_gb=float(plan["volume_gb"]),
+            days=int(plan["days"]),
+            amount_rial=str(price_rial),
+            status="created",
+        ))
+        audit(s, "TG_PAY_NEW", f"{order_id} {price_rial} Rial", client_ip(request))
+        _commit(s)
     code, resp = _tetrapay_request("POST", "/payments", {
         "amount": str(price_rial),
         "order_id": order_id,
@@ -7429,22 +7465,19 @@ def api_telegram_shop_order(data: TelegramOrderIn, request: Request, admin: Admi
         detail = err.get("code") or f"HTTP {code}"
         log.warning("tetrapay create failed: %s %s", code, str(resp)[:200])
         with db.s() as s:
+            row = s.scalar(select(TgPayment).where(TgPayment.order_id == order_id))
+            if row is not None:
+                row.status = "failed"
+                row.updated_at = utcnow()
             audit(s, "TG_PAY_ERR", f"{order_id} create {detail}", client_ip(request), ok=False)
-            s.commit()
+            _commit(s)
         raise HTTPException(status_code=502, detail=f"TetraPay refused the order: {detail}")
     with db.s() as s:
-        row = TgPayment(
-            order_id=order_id,
-            gateway_token=str(resp.get("token"))[:128],
-            chat_id=data.chat_id,
-            plan_label=plan["label"][:120],
-            volume_gb=float(plan["volume_gb"]),
-            days=int(plan["days"]),
-            amount_rial=str(price_rial),
-            status="created",
-        )
-        s.add(row)
-        audit(s, "TG_PAY_NEW", f"{order_id} {price_rial} Rial", client_ip(request))
+        row = s.scalar(select(TgPayment).where(TgPayment.order_id == order_id))
+        if row is None:
+            raise HTTPException(status_code=500, detail="Order vanished while creating the payment")
+        row.gateway_token = str(resp.get("token"))[:128]
+        row.updated_at = utcnow()
         _commit(s)
         out = row.to_dict()
     return {
@@ -7582,9 +7615,14 @@ async def api_telegram_tetrapay_webhook(request: Request):
         if row.webhook_event_id == event_id:
             # Exact replay: already processed once.
             return {"ok": True, "delivered": row.status == "delivered"}
-        row.webhook_event_id = event_id
-        delivered = False
+        row.webhook_event_id = event_id[:128]
         chat = row.chat_id
+        # Decide from the PRE-EVENT status: the paid branch must never re-write
+        # an already-delivered order back to `paid` - that would let every
+        # retried webhook (a new event id each time) fulfill again, and a
+        # top-up fulfillment would multiply the customer's volume per retry.
+        already_delivered = row.status == "delivered"
+        fulfilled_here = False
         if event in ("payment.paid", "payment.underpaid") and status == "paid":
             if amount and row.amount_rial and amount != row.amount_rial:
                 # The gateway returned a different payable amount: record it,
@@ -7594,22 +7632,26 @@ async def api_telegram_tetrapay_webhook(request: Request):
                 audit(s, "TG_PAY_WEBHOOK", f"amount mismatch {order_id[:48]}", client_ip(request), ok=False)
                 s.commit()
                 return {"ok": True, "delivered": False}
-            row.status = "paid"
-            row.updated_at = utcnow()
-            sub_token = _tg_fulfill_order(s, row)
-            delivered = True
+            if not already_delivered:
+                row.status = "paid"
+                row.updated_at = utcnow()
+                _tg_fulfill_order(s, row)
+                fulfilled_here = True
         else:
-            # created/pending/expired/failed: truthful bookkeeping, no delivery.
-            if status in ("created", "pending", "expired", "failed"):
+            # created/pending/expired/failed: truthful bookkeeping, no delivery
+            # - but a DELIVERED order is never downgraded by a late lifecycle
+            # event (the customer is already served; the books must stay so).
+            if not already_delivered and status in ("created", "pending", "expired", "failed"):
                 row.status = status
                 row.updated_at = utcnow()
         _commit(s)
         sub_token = ""
-        if delivered and row.username:
+        if fulfilled_here and row.username:
             u = s.scalar(select(VpnUser).where(VpnUser.username == row.username))
             if u is not None:
                 sub_token = parse_token(u.token)
-    if delivered and sub_token and chat:
+        out_delivered = row.status == "delivered"
+    if fulfilled_here and sub_token and chat:
         seller_token = decrypt_text(cached_setting("tg_shop_bot_token")) or decrypt_text(cached_setting("tg_bot_token"))
         if seller_token:
             msg = _tg_shop_messages().get("success") or "Payment received!\n\nSubscription (tap to copy):\n{link}"
@@ -7620,7 +7662,7 @@ async def api_telegram_tetrapay_webhook(request: Request):
                     _tg_send_bot_text, seller_token, chat, msg.replace("{link}", link))
             except Exception:
                 log.warning("tetrapay delivery message failed for %s", order_id)
-    return {"ok": True, "delivered": delivered}
+    return {"ok": True, "delivered": out_delivered}
 
 
 @app.get("/api/telegram/transactions")
@@ -7781,17 +7823,26 @@ def api_telegram_remote_action(data: TelegramRemoteActionIn, request: Request, a
     if not os.path.isfile(key_path):
         raise HTTPException(status_code=400, detail="The private key file does not exist on this server")
     if data.action == "logs":
-        ok, out = _tg_remote_run(_tg_remote_ssh_args(host, port, user, key_path,
-                                                     f"journalctl -u zefira-bot -n 50 --no-pager 2>&1 || tail -n 50 {bot_dir}/bot.log"))
+        ok, out = _tg_remote_run(_tg_remote_ssh_args(
+            host, port, user, key_path,
+            f"journalctl -u zefira-bot -n 50 --no-pager 2>&1 || tail -n 50 {shlex.quote(bot_dir + '/bot.log')}"))
         return {"ok": ok, "output": out if ok else "", "error": "" if ok else out}
     if data.action == "status":
         ok, out = _tg_remote_run(_tg_remote_ssh_args(host, port, user, key_path,
                                                      "systemctl is-active zefira-bot 2>&1; systemctl is-enabled zefira-bot 2>&1"))
-        state = "running" if ok and out.split()[:1] == ["active"] else "stopped"
-        return {"ok": ok, "state": state if ok else "unknown", "output": out, "error": ""}
+        words = out.split()
+        if words and words[0] in ("active", "activating", "inactive", "deactivating", "failed"):
+            # systemd answered: an inactive service exits nonzero, but the
+            # truthful state is "stopped", not "unknown".
+            return {"ok": True, "state": "running" if words[0] == "active" else "stopped",
+                    "output": out, "error": ""}
+        state = "running" if ok and words[:1] == ["active"] else ("stopped" if ok else "unknown")
+        return {"ok": ok, "state": state, "output": out, "error": "" if ok else out}
     # The mutating actions. Each remote command is a fixed script with the
     # two operator-set paths interpolated as quoted shell words (both were
-    # pattern-validated above: no spaces, no newlines, no ..).
+    # pattern-validated above: no newlines, no control characters, no ..;
+    # bot_dir is shlex-quoted at EVERY interpolation, so even spaces cannot
+    # break a command or smuggle one in).
     scripts = {
         "install": (
             "mkdir -p {dir} && python3 -m venv {dir}/venv && "
@@ -7802,23 +7853,44 @@ def api_telegram_remote_action(data: TelegramRemoteActionIn, request: Request, a
             "[Install]\nWantedBy=multi-user.target\nUNIT\n"
             "sudo systemctl daemon-reload && sudo systemctl enable --now zefira-bot"
         ),
-        "update": "cp bot.py bot.py.bak && sudo systemctl restart zefira-bot",
+        # The files were already copied by the panel (see below); the venv is
+        # reused, the requirements reinstalled, the service restarted.
+        "update": (
+            "cd {dir} && {dir}/venv/bin/pip -q install -r {dir}/requirements.txt && "
+            "sudo systemctl restart zefira-bot"
+        ),
         "start": "sudo systemctl start zefira-bot",
         "stop": "sudo systemctl stop zefira-bot",
         "restart": "sudo systemctl restart zefira-bot",
-        "uninstall": "sudo systemctl disable --now zefira-bot; rm -f /etc/systemd/system/zefira-bot.service; sudo systemctl daemon-reload",
+        "uninstall": "sudo systemctl disable --now zefira-bot; sudo rm -f /etc/systemd/system/zefira-bot.service; sudo systemctl daemon-reload",
     }
     cmd = scripts[data.action].format(dir=shlex.quote(bot_dir))
     ok = False
     out = ""
+    scp_args = [
+        _tg_scp_bin(), "-i", key_path, "-P", str(port),
+        "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
+    ]
+    src_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "telegram-bot-python")
+    scp_target = f"{user}@{host}:{shlex.quote(bot_dir + '/')}"
     if data.action == "install":
-        # scp the bot files first, then run the install script.
-        scp_args = [
-            _tg_scp_bin(), "-i", key_path, "-P", str(port),
-            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
-        ]
-        src_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "telegram-bot-python")
-        ok, out = _tg_remote_run(scp_args + [f"{src_dir}/bot.py", f"{src_dir}/requirements.txt", f"{user}@{host}:{bot_dir}/"], timeout=120)
+        # The directory must exist BEFORE scp can land files in it - a fresh
+        # server has no bot_dir yet. mkdir first, then copy, then install.
+        ok, out = _tg_remote_run(_tg_remote_ssh_args(
+            host, port, user, key_path, f"mkdir -p {shlex.quote(bot_dir)}"), timeout=60)
+        if ok:
+            ok, out = _tg_remote_run(scp_args + [f"{src_dir}/bot.py", f"{src_dir}/requirements.txt", scp_target], timeout=120)
+        if ok:
+            ok, out = _tg_remote_run(_tg_remote_ssh_args(host, port, user, key_path, cmd), timeout=300)
+    elif data.action == "update":
+        # Rollback safety first: keep the previous bot.py as bot.py.bak, then
+        # copy the new files over it, reinstall deps and restart.
+        ok, out = _tg_remote_run(_tg_remote_ssh_args(
+            host, port, user, key_path,
+            f"mkdir -p {shlex.quote(bot_dir)} && if [ -f {shlex.quote(bot_dir + '/bot.py')} ]; then "
+            f"cp {shlex.quote(bot_dir + '/bot.py')} {shlex.quote(bot_dir + '/bot.py.bak')}; fi"), timeout=60)
+        if ok:
+            ok, out = _tg_remote_run(scp_args + [f"{src_dir}/bot.py", f"{src_dir}/requirements.txt", scp_target], timeout=120)
         if ok:
             ok, out = _tg_remote_run(_tg_remote_ssh_args(host, port, user, key_path, cmd), timeout=300)
     else:

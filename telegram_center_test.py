@@ -320,8 +320,10 @@ st, r = js("POST", "/api/telegram/tetrapay/webhook", headers={
     "X-TetraPay-Event": "payment.paid", "X-TetraPay-Event-Id": "evt-" + uuid.uuid4().hex,
     "X-TetraPay-Signature": sig}, raw_body=BODY)
 st, users2 = js("GET", f"/api/users?q=tg{CHAT}", headers=AUTH)
+u2 = users2.get("items", [])
 check("a second webhook (new event id) cannot deliver twice",
-      len(users2.get("items", [])) == 1, f"{len(users2.get('items', []))} users")
+      len(u2) == 1 and u2 and u2[0].get("volume_gb") == 10,
+      f"{len(u2)} users, volume {[u.get('volume_gb') for u in u2]}")
 BODY_STALE = BODY
 t_old = str(int(time.time()) - 400)
 sig_old = f"t={t_old},v1=" + hmac_mod.new(TETRA_WEBHOOK.encode(), f"{t_old}.".encode() + BODY_STALE,
@@ -350,6 +352,28 @@ st, r = js("GET", f"/api/telegram/shop/order/{ORDER2}", headers=BOT_AUTH)
 check("a second poll is a no-op (already delivered)",
       r.get("delivered") is True and r.get("order", {}).get("status") == "delivered",
       str(r)[:110])
+
+# The repeat buyer: the SAME chat buys again. The second payment must TOP UP
+# the existing account (one user, more volume) - never mark the order
+# delivered while the customer's account stays unchanged.
+FakeTetra.store.clear()
+st, order3 = js("POST", "/api/telegram/shop/order", {"plan_idx": 0, "chat_id": CHAT}, BOT_AUTH)
+ORDER3 = order3.get("order_id", "")
+GW3 = order3.get("payment_url", "").rsplit("/", 1)[-1]
+BODY3 = json.dumps({
+    "event": "payment.paid", "token": GW3, "status": "paid",
+    "order_id": ORDER3, "amount": "9500000", "payable_amount": "9500000",
+}).encode()
+t3 = str(int(time.time()))
+sig3 = f"t={t3},v1=" + hmac_mod.new(TETRA_WEBHOOK.encode(), f"{t3}.".encode() + BODY3,
+                                    hashlib.sha256).hexdigest()
+st, r = js("POST", "/api/telegram/tetrapay/webhook", headers={
+    "X-TetraPay-Event": "payment.paid", "X-TetraPay-Event-Id": "evt-" + uuid.uuid4().hex,
+    "X-TetraPay-Signature": sig3}, raw_body=BODY3)
+st, users4 = js("GET", f"/api/users?q=tg{CHAT}", headers=AUTH)
+top = users4.get("items", [])
+check("a repeat buyer's second payment tops the account up (one user, more volume)",
+      len(top) == 1 and top and top[0].get("volume_gb") == 20, str(users4)[:130])
 
 st, txs = js("GET", "/api/telegram/transactions", headers=AUTH)
 check("the transactions card lists the orders with per-status counters",
@@ -401,10 +425,29 @@ with open(key_path, "w", encoding="utf-8") as fh:
     fh.write("-----BEGIN OPENSSH PRIVATE KEY-----\nTESTONLY\n-----END OPENSSH PRIVATE KEY-----\n")
 ssh_stub = os.path.join(tmpdir, "fake_ssh.bat")
 scp_stub = os.path.join(tmpdir, "fake_scp.bat")
+# The simulated agent logs its argv (so the suite can assert WHAT ran and in
+# WHICH order - mkdir before scp, backup before copy, sudo on uninstall) and
+# answers "active"/"copied" like the real tools would.
+SSH_CALLS = os.path.join(tmpdir, "agent-calls.log")
+SCP_CALLS = SSH_CALLS  # one shared log: the ORDER across ssh and scp is the point
 with open(ssh_stub, "w", encoding="ascii") as fh:
-    fh.write("@echo active\n")
+    fh.write('@echo(###CALL###ssh %%* >> "%s"\n@echo active\n' % SSH_CALLS)
 with open(scp_stub, "w", encoding="ascii") as fh:
-    fh.write("@echo copied\n")
+    fh.write('@echo(###CALL###scp %%* >> "%s"\n@echo copied\n' % SCP_CALLS)
+
+
+def _read_calls(path):
+    # One chunk per invocation (###CALL###ssh / ###CALL###scp sentinels), in
+    # order. An install command is a multi-line script (the systemd heredoc)
+    # that cmd's %-echo cannot log whole - a known stub limitation, so the
+    # install-script body itself is asserted by the panel's audit (ok=True),
+    # not here; what IS provable is which command ran when.
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+    except OSError:
+        return []
+    return [c for c in raw.split("###CALL###") if c.strip()]
 
 env = dict(os.environ, ZEFIRA_TG_SSH=ssh_stub, ZEFIRA_TG_SCP=scp_stub,
            ZEFIRA_ADMIN_USERNAME="admin", ZEFIRA_ADMIN_PASSWORD=PASSWORD)
@@ -454,12 +497,34 @@ try:
     st, r = req2("POST", "/api/telegram/remote/action", {"action": "install"})
     check("install runs over the simulated agent",
           st == 200 and r.get("ok") is True, f"{st} {str(r)[:110]}")
+    calls = _read_calls(SSH_CALLS)
+    check("install creates the directory BEFORE the first file copy",
+          len(calls) >= 2 and calls[0].startswith("ssh") and "mkdir -p" in calls[0]
+          and calls[1].startswith("scp") and "bot.py" in calls[1],
+          str([c[:60] for c in calls[:3]]))
     st, r = req2("POST", "/api/telegram/remote/action", {"action": "status"})
     check("status reads the simulated service state",
           st == 200 and r.get("state") == "running", f"{st} {str(r)[:110]}")
+    calls = _read_calls(SSH_CALLS)  # snapshot right before update
+    st, r = req2("POST", "/api/telegram/remote/action", {"action": "update"})
+    check("update runs over the simulated agent",
+          st == 200 and r.get("ok") is True, f"{st} {str(r)[:110]}")
+    calls2 = _read_calls(SSH_CALLS)
+    new_calls = calls2[len(calls):]
+    check("update backs up bot.py, re-copies the files and restarts",
+          len(new_calls) >= 3 and new_calls[0].startswith("ssh") and "bot.py.bak" in new_calls[0]
+          and any(c.startswith("scp") and "bot.py" in c for c in new_calls)
+          and new_calls[-1].startswith("ssh") and "systemctl restart" in new_calls[-1],
+          str([c[:60] for c in new_calls]))
     st, r = req2("POST", "/api/telegram/remote/action", {"action": "logs"})
     check("logs come back from the simulated agent",
           st == 200 and r.get("ok") is True, f"{st} {str(r)[:110]}")
+    st, r = req2("POST", "/api/telegram/remote/action", {"action": "uninstall"})
+    uninstall_call = _read_calls(SSH_CALLS)[-1] if _read_calls(SSH_CALLS) else ""
+    check("uninstall removes the service file with sudo",
+          st == 200 and r.get("ok") is True
+          and "sudo rm -f /etc/systemd/system/zefira-bot.service" in uninstall_call,
+          f"{st} {str(r)[:90]}")
     st, r = req2("POST", "/api/telegram/remote/action", {"action": "reboot"})
     check("an unknown action is refused", st in (400, 422), f"{st}")
 finally:
