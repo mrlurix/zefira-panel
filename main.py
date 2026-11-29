@@ -5277,7 +5277,7 @@ def api_nodes_create(data: TunnelNodeIn, request: Request, admin: Admin = Depend
             tunnel_port=data.tunnel_port,
             forwarded_ports=", ".join(p.strip() for p in data.forwarded_ports.split(",") if p.strip()),
             udp_forward=data.udp_forward,
-            # BackPack v1.8.5 options.
+            # BackPack v2.0.0 options.
             preset=data.preset,
             traffic_limit_gb=data.traffic_limit_gb,
             restart_hours=data.restart_hours,

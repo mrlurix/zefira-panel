@@ -1632,6 +1632,23 @@ function openGuide(url) {
   if (!openDownload(url)) toast(t("msg.popupBlocked"), false);
 }
 
+// Upstream v2.0.0 applies the Throughput preset to the plain udp+kcp+fec
+// transport alone (PresetSuitsTransport): on the other KCP carriers it would
+// promise bandwidth hand-built packets cannot deliver, and on a TCP transport
+// every knob it turns belongs to the kernel. The option disables itself
+// instead of waiting to fail server-side, and a selection that stops being
+// valid falls back to Turbo.
+function syncThroughputPreset() {
+  const tr = $("#node-transport"), preset = $("#node-preset");
+  if (!tr || !preset) return;
+  const tp = Array.prototype.find.call(preset.options, (o) => o.value === "throughput");
+  if (!tp) return;
+  tp.disabled = tr.value !== "kcp";
+  if (tp.disabled && preset.value === "throughput") preset.value = "turbo";
+}
+bind("#node-transport", "change", syncThroughputPreset);
+syncThroughputPreset();
+
 bind("#node-create-btn", "click", async (e) => {
   const btn = e.currentTarget;
   const name = $("#node-name").value.trim();
@@ -1658,7 +1675,7 @@ bind("#node-create-btn", "click", async (e) => {
         })(),
         forwarded_ports: $("#node-fports").value.trim(),
         udp_forward: $("#node-udp").checked,
-        // BackPack v1.8.5 options. numInput returns NaN for a blank field, and
+        // BackPack v2.0.0 options. numInput returns NaN for a blank field, and
         // NaN serialises to null, which a plain int field rejects with a raw
         // pydantic message - the trap the tunnel port field already documents,
         // so it is guarded the same way instead of a second, different way.
@@ -3223,13 +3240,17 @@ bind("#ssl-renew-btn", "click", async () => {
   } catch (err) { if (err.message !== "auth") toast(err.message, false); }
 });
 
-bind("#backup-btn", "click", async () => {
+bind("#backup-btn", "click", async (e) => {
+  // Two clicks used to run two /api/backup calls - two prompts, two
+  // downloads. The button guards itself like the other slow actions.
+  const btn = e.currentTarget;
+  if (!guardBtn(btn)) return;
   const pw = prompt(t("prm.backupPw"));
-  if (!pw) return;
+  if (!pw) { btn.disabled = false; return; }
   // Two-step choice so Cancel always means abort: first confirm the
   // download itself, then pick encrypted vs plain (previously Cancel
   // silently downloaded a PLAINTEXT backup full of secrets).
-  if (!confirm(t("cfm.backupDl"))) return;
+  if (!confirm(t("cfm.backupDl"))) { btn.disabled = false; return; }
   const enc = confirm(t("prm.backupEnc"));
   try {
     const res = await fetch("/api/backup", {
@@ -3250,7 +3271,7 @@ bind("#backup-btn", "click", async () => {
     toast(enc ? t("msg.backupEncStarted") : t("msg.backupStarted"));
   } catch (_) {
     toast(t("msg.backupFailed"), false);
-  }
+  } finally { btn.disabled = false; }
 });
 
 // After a restore the whole panel state is stale: users, stats, settings,
@@ -3281,7 +3302,19 @@ restoreFile.addEventListener("change", () => {
 function restoreNote(r) {
   // The server reports what it deliberately did NOT import (admin passwords,
   // API tokens, the public origin). Silently dropping that left operators
-  // wondering where their reseller tokens went after a migration.
+  // wondering where their reseller tokens went after a migration. The result
+  // also stays on the page now: a toast is gone after four seconds, the
+  // report of what a restore did to every user is not something to hide.
+  const box = $("#restore-result");
+  if (box) {
+    const lines = [];
+    if (r && typeof r.added_users === "number")
+      lines.push(t("msg.restored", {added: r.added_users, skipped: r.skipped}));
+    if (r && r.credentials_note) lines.push(r.credentials_note);
+    if (r && r.tunnel_note) lines.push(r.tunnel_note);
+    box.textContent = lines.join("\n");
+    box.classList.toggle("hidden", !lines.length);
+  }
   if (r && r.credentials_note) toast(r.credentials_note, false);
   if (r && r.tunnel_note) toast(r.tunnel_note);
 }
@@ -3347,32 +3380,56 @@ async function loadAudit() {
     // saying nothing. loadInbounds and renderApiTokens already guard this.
     const body = await api("/api/audit");
     const rows = Array.isArray(body) ? body : [];
+    // The events filter is client-side on purpose: /api/audit serves the
+    // newest 50 rows and nothing else, so filtering them in the browser
+    // keeps one source of truth for what the panel logged.
+    auditRows = rows;
     const ul = $("#audit-list");
-    ul.textContent = "";
-    if (!rows.length) {
-      const li = document.createElement("li");
-      li.className = "muted";
-      li.textContent = t("audit.empty");
-      ul.appendChild(li);
-      return;
-    }
-    for (const r of rows) {
-      const li = document.createElement("li");
-      if (!r.ok) li.classList.add("bad");
-      const main = document.createElement("span");
-      main.textContent = eventName(r.event) + (r.detail ? ` \u2014 ${r.detail}` : "");
-      const meta = document.createElement("small");
-      // One corrupt timestamp must not blank the whole events list.
-      const tsD = new Date(r.ts);
-      const tsTxt = isNaN(tsD.getTime()) ? String(r.ts || "?") : dateTimeFmt.format(tsD);
-      meta.textContent = `${tsTxt}${r.ip && r.ip !== "?" ? " \u00b7 " + r.ip : ""}`;
-      li.appendChild(main);
-      li.appendChild(meta);
-      ul.appendChild(li);
+    if (ul) {
+      ul.textContent = "";
+      renderAuditList(ul, rows);
     }
   } catch (_) {}
 }
+
+// The newest 50 rows, cached so the filter re-renders without a refetch.
+let auditRows = [];
+
+function renderAuditList(ul, allRows) {
+  const filter = $("#audit-filter") ? $("#audit-filter").value : "all";
+  const rows = allRows.filter((r) =>
+    filter === "all" ? true : filter === "bad" ? !r.ok : !!r.ok);
+  const count = $("#audit-count");
+  if (count) count.textContent = t("audit.count", {n: rows.length});
+  if (!rows.length) {
+    const li = document.createElement("li");
+    li.className = "muted";
+    li.textContent = t(filter === "all" ? "audit.empty" : "audit.filterEmpty");
+    ul.appendChild(li);
+    return;
+  }
+  for (const r of rows) {
+    const li = document.createElement("li");
+    if (!r.ok) li.classList.add("bad");
+    const main = document.createElement("span");
+    main.textContent = eventName(r.event) + (r.detail ? ` \u2014 ${r.detail}` : "");
+    const meta = document.createElement("small");
+    // One corrupt timestamp must not blank the whole events list.
+    const tsD = new Date(r.ts);
+    const tsTxt = isNaN(tsD.getTime()) ? String(r.ts || "?") : dateTimeFmt.format(tsD);
+    meta.textContent = `${tsTxt}${r.ip && r.ip !== "?" ? " \u00b7 " + r.ip : ""}`;
+    li.appendChild(main);
+    li.appendChild(meta);
+    ul.appendChild(li);
+  }
+}
 bind("#audit-refresh", "click", loadAudit);
+bind("#audit-filter", "change", () => {
+  const ul = $("#audit-list");
+  if (!ul) return;
+  ul.textContent = "";
+  renderAuditList(ul, auditRows);
+});
 
 (async function init() {
   try {

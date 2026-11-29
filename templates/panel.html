@@ -388,6 +388,7 @@
                 <option value="icmp" data-i18n="tunnels.trIcmp">xDi (ICMP)</option>
                 <option value="ip-spoof" data-i18n="tunnels.trSpoof">IP Spoofing</option>
                 <option value="sni" data-i18n="tunnels.trSni">SNI Spoofing</option>
+                <option value="gre" data-i18n="tunnels.trGre">GRE (kernel, direct)</option>
               </select>
             </label>
           </div>
@@ -402,10 +403,12 @@
           <div class="field-row">
             <label class="field"><span data-i18n="tunnels.preset">Performance preset</span>
               <select id="node-preset">
+                <option value="balance" data-i18n="tunnels.presetBalance">Balance (small or shared VPS)</option>
                 <option value="turbo" data-i18n="tunnels.presetTurbo">Turbo (start here)</option>
                 <option value="aggressive" data-i18n="tunnels.presetAggressive">Aggressive</option>
-                <option value="conservative" data-i18n="tunnels.presetConservative">Conservative</option>
-                <option value="custom" data-i18n="tunnels.presetCustom">Custom (tuned by hand)</option>
+                <option value="throughput" data-i18n="tunnels.presetThroughput">Throughput (udp + kcp + fec only)</option>
+                <option value="conservative" data-i18n="tunnels.presetConservativeLegacy">Conservative (retired in v2.0.0)</option>
+                <option value="custom" data-i18n="tunnels.presetCustomLegacy">Custom (retired in v2.0.0)</option>
               </select>
             </label>
             <label class="field"><span data-i18n="tunnels.trafficLimit">Traffic limit (GB, 0 = no limit)</span><input type="number" id="node-limit" min="0" step="1" value="0"></label>
@@ -761,7 +764,38 @@
     <section id="section-settings" class="section">
       <p class="hint mt-0" data-i18n="settings.intro">Everything on this page. Server and network settings take effect immediately; the rest apply to new connections.</p>
 
-      <div class="sub-head"><h1 data-i18n="settings.core">Core</h1></div>
+      <div class="sub-head"><h1 data-i18n="settings.serverNet">Server &amp; Network</h1></div>
+      <div class="settings-grid settings-grid--full">
+        <form id="srv-form" class="card form-card span-full" method="post">
+          <div class="card-head"><h2 data-i18n="srv.title">Server / Hosts Settings</h2></div>
+          <p class="hint mt-0" data-i18n="srv.hint">These values are embedded into generated configs and subscription links.</p>
+          <div class="field-row">
+            <label class="field"><span data-i18n="srv.domain">Domain or server IP</span><input type="text" name="domain" placeholder="vpn.example.com" spellcheck="false"></label>
+            <label class="field"><span data-i18n="srv.wgPub">WireGuard server public key</span><input type="text" name="wg_pub" placeholder="Server PublicKey from wg show" dir="ltr" spellcheck="false"></label>
+          </div>
+          <div class="port-grid">
+            <label class="field"><span data-i18n="srv.subPort">V2Ray/Trojan/SS port</span><input type="number" name="sub_port" min="1" max="65535" required></label>
+            <label class="field"><span data-i18n="srv.hy2Port">Hysteria2 port</span><input type="number" name="hy2_port" min="1" max="65535" required></label>
+            <label class="field"><span data-i18n="srv.wgPort">WireGuard port</span><input type="number" name="wg_port" min="1" max="65535" required></label>
+            <label class="field"><span data-i18n="srv.ovpnPort">OpenVPN port</span><input type="number" name="ovpn_port" min="1" max="65535" required></label>
+            <label class="field"><span data-i18n="srv.l2tpPort">L2TP port</span><input type="number" name="l2tp_port" min="1" max="65535" required></label>
+            <label class="field"><span data-i18n="srv.ciscoPort">Cisco AnyConnect port</span><input type="number" name="cisco_port" min="1" max="65535" required></label>
+            <label class="field"><span data-i18n="srv.socks5Port">SOCKS5 port</span><input type="number" name="socks5_port" min="1" max="65535" required></label>
+            <label class="field"><span data-i18n="srv.dns">Tunnel DNS</span><input type="text" name="dns" placeholder="1.1.1.1"></label>
+          </div>
+          <div class="field-row">
+            <label class="field"><span data-i18n="srv.ovpnProto">OpenVPN protocol</span>
+              <select name="ovpn_proto"><option value="udp">UDP</option><option value="tcp">TCP</option></select>
+            </label>
+            <label class="field"><span data-i18n="srv.obfHost">Obfuscated host (weird URL to hide real IP)</span><input type="text" name="obfuscated_host" placeholder="e.g. cdn.weird.workers.dev - leave empty to use domain" spellcheck="false"></label>
+          </div>
+          <label class="proto-check wide"><input type="checkbox" name="per_user_subdomain"><span data-i18n="srv.perUserSub">Per-user weird subdomain - each config gets a random prefix (needs wildcard DNS *.host)</span></label>
+          <label class="proto-check wide"><input type="checkbox" name="block_direct_ip"><span data-i18n="srv.blockIp">Block direct IP access to panel (anti-filter - only allow domain, hides panel from IP scan)</span></label>
+          <button type="submit" class="btn btn-primary" data-i18n="srv.saveBtn">Save Server Settings</button>
+        </form>
+      </div>
+
+      <div class="sub-head"><h1 data-i18n="settings.secAccess">Security &amp; Access</h1></div>
       <div class="settings-grid">
         <form id="pw-form" class="card form-card" method="post">
           <div class="card-head"><h2 data-i18n="pw.title">Change Admin Password</h2></div>
@@ -771,41 +805,6 @@
           <button type="submit" class="btn btn-primary" data-i18n="pw.saveBtn">Save New Password</button>
           <p class="hint" data-i18n="pw.hint">Changing the password invalidates all other active sessions.</p>
         </form>
-        <form id="srv-form" class="card form-card" method="post">
-          <div class="card-head"><h2 data-i18n="srv.title">Server / Hosts Settings</h2></div>
-          <p class="hint mt-0" data-i18n="srv.hint">These values are embedded into generated configs and subscription links.</p>
-          <label class="field"><span data-i18n="srv.domain">Domain or server IP</span><input type="text" name="domain" placeholder="vpn.example.com" spellcheck="false"></label>
-          <div class="field-row">
-            <label class="field"><span data-i18n="srv.subPort">V2Ray/Trojan/SS port</span><input type="number" name="sub_port" min="1" max="65535" required></label>
-            <label class="field"><span data-i18n="srv.hy2Port">Hysteria2 port</span><input type="number" name="hy2_port" min="1" max="65535" required></label>
-          </div>
-          <div class="field-row">
-            <label class="field"><span data-i18n="srv.wgPort">WireGuard port</span><input type="number" name="wg_port" min="1" max="65535" required></label>
-            <label class="field"><span data-i18n="srv.ovpnPort">OpenVPN port</span><input type="number" name="ovpn_port" min="1" max="65535" required></label>
-          </div>
-          <div class="field-row">
-            <label class="field"><span data-i18n="srv.l2tpPort">L2TP port</span><input type="number" name="l2tp_port" min="1" max="65535" required></label>
-            <label class="field"><span data-i18n="srv.ciscoPort">Cisco AnyConnect port</span><input type="number" name="cisco_port" min="1" max="65535" required></label>
-          </div>
-          <div class="field-row">
-            <label class="field"><span data-i18n="srv.socks5Port">SOCKS5 port</span><input type="number" name="socks5_port" min="1" max="65535" required></label>
-            <label class="field"><span data-i18n="srv.dns">Tunnel DNS</span><input type="text" name="dns" placeholder="1.1.1.1"></label>
-          </div>
-          <div class="field-row">
-            <label class="field"><span data-i18n="srv.ovpnProto">OpenVPN protocol</span>
-              <select name="ovpn_proto"><option value="udp">UDP</option><option value="tcp">TCP</option></select>
-            </label>
-          </div>
-          <label class="field"><span data-i18n="srv.wgPub">WireGuard server public key</span><input type="text" name="wg_pub" placeholder="Server PublicKey from wg show" dir="ltr" spellcheck="false"></label>
-          <label class="field"><span data-i18n="srv.obfHost">Obfuscated host (weird URL to hide real IP)</span><input type="text" name="obfuscated_host" placeholder="e.g. cdn.weird.workers.dev — leave empty to use domain" spellcheck="false"></label>
-          <label class="proto-check wide"><input type="checkbox" name="per_user_subdomain"><span data-i18n="srv.perUserSub">Per-user weird subdomain — each config gets a random prefix (needs wildcard DNS *.host)</span></label>
-          <label class="proto-check wide"><input type="checkbox" name="block_direct_ip"><span data-i18n="srv.blockIp">Block direct IP access to panel (anti-filter — only allow domain, hides panel from IP scan)</span></label>
-          <button type="submit" class="btn btn-primary" data-i18n="srv.saveBtn">Save Server Settings</button>
-        </form>
-      </div>
-
-      <div class="sub-head"><h1 data-i18n="settings.net">Network & TLS</h1></div>
-      <div class="settings-grid">
         <div class="card form-card">
           <div class="card-head"><h2 data-i18n="ssl.title">SSL Certificate (Let's Encrypt)</h2></div>
           <p class="hint mt-0" data-i18n="ssl.hint">Enter your domain and the panel fetches a free certificate itself. Requirements: domain DNS points to this server, port 80 is free, and certbot is installed.</p>
@@ -822,17 +821,17 @@
         </div>
       </div>
 
-      <div class="sub-head"><h1 data-i18n="settings.ops">Assistant, Data & Activity</h1></div>
-      <div class="settings-grid">
+      <div class="sub-head"><h1 data-i18n="settings.aiTitle">AI Assistant</h1></div>
+      <div class="settings-grid settings-grid--single">
         <div class="card form-card">
           <div class="card-head"><h2 data-i18n="ai.title">AI Assistant</h2><span class="badge proto" id="ai-badge">off</span></div>
-          <p class="hint mt-0"><span data-i18n="ai.hintA">Chat helper that knows this panel inside-out (answers panel questions only).</span> <b>Groq</b> <span data-i18n="ai.hintB">is the default (free, fast) — get a key at console.groq.com, pick a model like</span> <code>qwen/qwen3.8-27b</code><span data-i18n="ai.hintC">, leave the base URL empty. OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter and Ollama also work.</span></p>
+          <p class="hint mt-0"><span data-i18n="ai.hintA">Chat helper that knows this panel inside-out (answers panel questions only).</span> <b>Groq</b> <span data-i18n="ai.hintB">is the default (free, fast) - get a key at console.groq.com, pick a model like</span> <code>qwen/qwen3.8-27b</code><span data-i18n="ai.hintC">, leave the base URL empty. OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter and Ollama also work.</span></p>
           <label class="proto-check wide"><input type="checkbox" id="ai-enabled"><span data-i18n="ai.enable">Enable AI assistant</span></label>
           <div class="field-row">
             <label class="field"><span data-i18n="ai.provider">Provider</span>
               <select id="ai-provider">
                 <option value="groq" data-i18n="ai.provGroq">Groq (free, recommended)</option>
-                <option value="openai" data-i18n="ai.provOpenai">OpenAI-compatible (OpenAI / DeepSeek / OpenRouter / Ollama…)</option>
+                <option value="openai" data-i18n="ai.provOpenai">OpenAI-compatible (OpenAI / DeepSeek / OpenRouter / Ollama.)</option>
                 <option value="anthropic" data-i18n="ai.provAnthropic">Anthropic (Claude)</option>
                 <option value="gemini" data-i18n="ai.provGemini">Google (Gemini)</option>
               </select>
@@ -840,11 +839,15 @@
             <label class="field"><span data-i18n="ai.model">Model</span><input type="text" id="ai-model" maxlength="100" placeholder="qwen/qwen3.8-27b" spellcheck="false"></label>
           </div>
           <label class="field"><span data-i18n="ai.baseUrl">API base URL (empty = Groq default https://api.groq.com/openai/v1; e.g. http://127.0.0.1:11434/v1 for Ollama)</span><input type="text" id="ai-base" maxlength="300" placeholder="https://api.groq.com/openai/v1" spellcheck="false"></label>
-          <label class="field"><span data-i18n="ai.apiKey">API key (stored encrypted, empty = keep current)</span><input type="password" id="ai-key" maxlength="500" autocomplete="off" placeholder="gsk-…"></label>
+          <label class="field"><span data-i18n="ai.apiKey">API key (stored encrypted, empty = keep current)</span><input type="password" id="ai-key" maxlength="500" autocomplete="off" placeholder="gsk-."></label>
           <label class="field"><span data-i18n="ai.extra">Extra instructions (optional)</span><input type="text" id="ai-extra" maxlength="500" placeholder="e.g. Always answer in Persian"></label>
           <button type="button" id="ai-save-btn" class="btn btn-primary" data-i18n="ai.saveBtn">Save AI Settings</button>
           <button type="button" id="ai-test-btn" class="btn btn-ghost" data-i18n="ai.testBtn">Test</button>
         </div>
+      </div>
+
+      <div class="sub-head"><h1 data-i18n="settings.dataAct">Data &amp; Activity</h1></div>
+      <div class="settings-grid">
         <div class="card form-card">
           <div class="card-head"><h2 data-i18n="backup.title">Backup & Restore</h2></div>
           <p class="hint mt-0" data-i18n="backup.dlHint">Download a full JSON snapshot (users, secrets, settings, admin). Keep it safe &mdash; it contains everything.</p>
@@ -853,9 +856,18 @@
           <p class="hint" data-i18n="backup.restoreHint">Restore replaces ALL current users and server settings from a backup file.</p>
           <input type="file" id="restore-file" accept=".json,application/json" class="file-input">
           <button type="button" id="restore-btn" class="btn btn-danger btn-block" disabled data-i18n="backup.restoreBtn">Restore From Backup</button>
+          <div id="restore-result" class="restore-result hidden"></div>
         </div>
         <div class="card form-card">
           <div class="card-head"><h2 data-i18n="audit.title">Security Events</h2><button type="button" class="icon-btn" id="audit-refresh">&#8635;</button></div>
+          <div class="audit-tools">
+            <select id="audit-filter" class="audit-filter">
+              <option value="all" data-i18n="audit.filterAll">All events</option>
+              <option value="bad" data-i18n="audit.filterBad">Failures only</option>
+              <option value="ok" data-i18n="audit.filterOk">Successful only</option>
+            </select>
+            <span class="audit-count" id="audit-count"></span>
+          </div>
           <ul class="audit-list" id="audit-list"></ul>
         </div>
       </div>

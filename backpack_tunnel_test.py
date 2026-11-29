@@ -1,12 +1,14 @@
-"""BackPack v1.8.5 in the tunnel section - enforced, and proved red.
+"""BackPack v2.0.0 in the tunnel section - enforced, and proved red.
 
-The panel pinned BackPack v1.8.2 while upstream shipped v1.8.3, v1.8.4 and
-v1.8.5. Three releases of new capability, and the guide kept describing the
-wizard those releases retired: it told the operator to invent the kharej's token
-by hand (upstream now refuses a link whose two ends disagree), pointed at
-Link Test (replaced by Connection Test in v1.8.5), and offered nothing for the
-per-tunnel cap, the restart schedule, the backup addresses or the sni carrier
-that v1.8.4 and v1.8.5 added.
+The panel pinned BackPack v1.8.5 while upstream shipped v2.0.0 (v1.9.0 was
+tagged but never published). Two releases of new capability, and the guide
+kept describing the world those releases retired: the direct udp and quic
+carriers no longer exist, kernel GRE joined the direct family, PCK became the
+paqet engine (ports, nothing routed), the presets are now balance / turbo /
+aggressive plus throughput on the KCP transport alone, and the plain
+transports prove both ends with a challenge/response instead of sending the
+token - so the old "only WSS authenticates anything" note had stopped being
+true.
 
 So this checks both halves: that the pin is the version the guide was written
 against, and that every capability it claims to carry is actually wired through
@@ -73,8 +75,8 @@ if os.environ.get("ZEFIRA_BP_CHILD") != "1":
     v = protocols.BACKPACK_VERSION
     c = protocols.BACKPACK_PIN_COMMIT
     h = protocols.BACKPACK_PIN_SHA256
-    check("the pin is v1.8.5, not the v1.8.2 it sat on for three releases",
-          v == "v1.8.5", v)
+    check("the pin is v2.0.0, not the v1.8.5 it sat on for two releases",
+          v == "v2.0.0", v)
     check("the pinned commit is a full 40-hex sha", bool(re.fullmatch(r"[0-9a-f]{40}", c)), c)
     check("the pinned installer hash is a full 64-hex sha256",
           bool(re.fullmatch(r"[0-9a-f]{64}", h)), h)
@@ -87,6 +89,61 @@ if os.environ.get("ZEFIRA_BP_CHILD") != "1":
     check("the pin is not the v1.8.2 pair that was there before",
           c != "5e1d15734550c7133fe512ab62475ce1482cf1da"
           and h != "478789edc3ca702724ca643bfc3785123da0d4983e80f060726d8e258d82ab18")
+    check("the pin is not the retired v1.8.5 pair either",
+          c != "ff86354bcafbd054e7888e48343145323c9b2207"
+          and h != "04681e6744b7d5d9d03a6c9b48910a1fd4bcb908bed83f0bf8ad80607a5e0f6e")
+
+    print()
+    print("  --- the gre carrier, added upstream in v2.0.0 ---")
+    check("gre is an accepted transport", "gre" in protocols.TUNNEL_TRANSPORTS)
+    check("gre is in the schema's transport list", '"gre"' in SCHEM)
+    check("gre is in the form", 'value="gre"' in HTML)
+    check("gre has a label in the guide",
+          '"gre":' in PROTO and "GRE (kernel)" in PROTO)
+    check("gre reaches the guide as a transport name",
+          "GRE (kernel)" in protocols.backpack_guide(
+              dict(NODE, transport="gre"), "T"))
+    check("gre is treated as a direct carrier (no Iran inbound port line)",
+          "Iran dials OUT" in protocols.backpack_guide(
+              dict(NODE, transport="gre"), "T"))
+
+    print()
+    print("  --- the v2.0.0 direct-carrier table ---")
+    check("the direct udp carrier is retired upstream",
+          "udp" not in protocols.BACKPACK_DIRECT_CARRIERS)
+    check("the direct quic carrier is retired upstream",
+          "quic" not in protocols.BACKPACK_DIRECT_CARRIERS)
+    check("the guide's direct list names GRE and not UDP/Quic",
+          "carrier: xDi, PCK, GRE, IP Spoofing, SNI Spoofing" in PROTO)
+    check("the pck note says it carries ports, not routed traffic",
+          "FORWARDED PORTS and nothing routed" in PROTO)
+
+    print()
+    print("  --- the v2.0.0 presets ---")
+    check("balance is on the presets list",
+          "balance" in protocols.BACKPACK_PRESETS)
+    check("throughput is on the presets list",
+          "throughput" in protocols.BACKPACK_PRESETS)
+    m = schemas.TunnelNodeIn(name="n", iran_ip="1.2.3.4", kharej_ip="5.6.7.8",
+                             tunnel_port=443, preset="balance")
+    check("balance validates", m.preset == "balance")
+    m = schemas.TunnelNodeIn(name="n", iran_ip="1.2.3.4", kharej_ip="5.6.7.8",
+                             tunnel_port=443, transport="kcp", preset="throughput")
+    check("throughput validates on udp+kcp+fec", m.preset == "throughput")
+    try:
+        schemas.TunnelNodeIn(name="n", iran_ip="1.2.3.4", kharej_ip="5.6.7.8",
+                             tunnel_port=443, transport="tcp", preset="throughput")
+        check("throughput is refused off the kcp transport", False, "it was accepted")
+    except Exception:
+        check("throughput is refused off the kcp transport", True)
+    m = schemas.TunnelNodeIn(name="n", iran_ip="1.2.3.4", kharej_ip="5.6.7.8",
+                             tunnel_port=443, preset="conservative")
+    check("a stored v1.8-era conservative preset still round-trips",
+          m.preset == "conservative")
+    m = schemas.TunnelNodeIn(name="n", iran_ip="1.2.3.4", kharej_ip="5.6.7.8",
+                             tunnel_port=443, preset="custom")
+    check("a stored v1.8-era custom preset still round-trips",
+          m.preset == "custom")
 
     print()
     print("  --- the sni carrier, added upstream in v1.8.4 ---")
@@ -211,9 +268,13 @@ if os.environ.get("ZEFIRA_BP_CHILD") != "1":
             ("Connection Test replaces Link Test", "option 0"),
             ("the removed speed tests are named as removed",
              "Speed Test and Game Latency Test are gone"),
-            ("only WSS proves the far end", "X-Backpack-Proof"),
-            ("plain tcp/ws/udp are said not to authenticate the server",
-             "authenticate nothing"),
+            ("only WSS proves the far end by TLS", "X-Backpack-Proof"),
+            ("plain transports now prove both ends (v2.0.0 peer auth)",
+             "challenge/response"),
+            ("a v2.0.0 setup link refuses the old handshake",
+             'peer_auth = "required"'),
+            ("peer authentication is still not encryption",
+             "Peer authentication is\n  still not encryption"),
     ):
         check("the guide says %s" % label, probe in out, "missing: %r" % probe[:44])
     fout = protocols.backpack_guide(FULL, "T")
@@ -323,8 +384,12 @@ if os.environ.get("ZEFIRA_BP_CHILD") != "1":
 else:
     import protocols
 
-    if protocols.BACKPACK_VERSION != "v1.8.5":
+    if protocols.BACKPACK_VERSION != "v2.0.0":
         print("GUARD:pin version=%s" % protocols.BACKPACK_VERSION)
+    if "gre" not in protocols.TUNNEL_TRANSPORTS:
+        print("GUARD:gre not in TUNNEL_TRANSPORTS")
+    if "balance" not in protocols.BACKPACK_PRESETS:
+        print("GUARD:balance not a preset")
     if not re.fullmatch(r"[0-9a-f]{40}", protocols.BACKPACK_PIN_COMMIT or ""):
         print("GUARD:pincommit %r" % protocols.BACKPACK_PIN_COMMIT)
     if not re.fullmatch(r"[0-9a-f]{64}", protocols.BACKPACK_PIN_SHA256 or ""):
@@ -374,9 +439,14 @@ if os.environ.get("ZEFIRA_BP_CHILD") != "1":
              "main.py": P_MAIN, "panel.html": P_HTML, "app.js": P_JS,
              "i18n.js": P_I18N}
     MUTATIONS = [
-        ("the pin is rolled back to v1.8.2", "GUARD:pin", "protocols.py",
-         lambda s: s.replace('BACKPACK_VERSION = "v1.8.5"',
-                             'BACKPACK_VERSION = "v1.8.2"')),
+        ("the pin is rolled back to v1.8.5", "GUARD:pin", "protocols.py",
+         lambda s: s.replace('BACKPACK_VERSION = "v2.0.0"',
+                             'BACKPACK_VERSION = "v1.8.5"')),
+        ("the gre carrier is dropped", "GUARD:gre", "protocols.py",
+         lambda s: s.replace(', "gre"', "")),
+        ("balance is dropped from the presets", "GUARD:balance", "protocols.py",
+         lambda s: s.replace('BACKPACK_PRESETS = ["balance", "turbo", "aggressive", "throughput"]',
+                             'BACKPACK_PRESETS = ["turbo", "aggressive", "conservative", "custom"]')),
         ("the pinned commit is truncated", "GUARD:pincommit", "protocols.py",
          lambda s: re.sub(r'BACKPACK_PIN_COMMIT = "[0-9a-f]+"',
                           'BACKPACK_PIN_COMMIT = "abc"', s)),
@@ -384,7 +454,8 @@ if os.environ.get("ZEFIRA_BP_CHILD") != "1":
          lambda s: re.sub(r'BACKPACK_PIN_SHA256 = "[0-9a-f]+"',
                           'BACKPACK_PIN_SHA256 = ""', s)),
         ("the sni carrier is dropped", "GUARD:sni", "protocols.py",
-         lambda s: s.replace(', "sni"]', "]")),
+         lambda s: s.replace('"ip-spoof", "sni", "gre"]', '"ip-spoof", "gre"]')
+                    .replace('"ip-spoof", "sni"]', '"ip-spoof"]')),
         ("the setup link step is removed", "GUARD:link", "protocols.py",
          lambda s: s.replace("sudo backpack link apply", "sudo backpack join")),
         ("the one-command install is removed", "GUARD:onecmd", "protocols.py",

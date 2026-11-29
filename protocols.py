@@ -27,7 +27,7 @@ V2RAY_FAMILY = {"vless", "vmess", "trojan", "ss"}
 # Relay-style protocols that accept extra per-port endpoints (inbounds).
 INBOUND_PROTOCOLS = ["vless", "reality", "vmess", "trojan", "ss", "hysteria2"]
 # BackPack reverse-tunnel transports accepted by tunnel nodes.
-TUNNEL_TRANSPORTS = ["tcp", "tcp-mux", "tcp-stealth", "tcp-pck", "udp", "kcp", "quic", "ws", "ws-mux", "wss", "wss-mux", "icmp", "ip-spoof", "sni"]
+TUNNEL_TRANSPORTS = ["tcp", "tcp-mux", "tcp-stealth", "tcp-pck", "udp", "kcp", "quic", "ws", "ws-mux", "wss", "wss-mux", "icmp", "ip-spoof", "sni", "gre"]
 # Protocols served without per-inbound endpoints (single server-wide
 # endpoint, like WireGuard/OpenVPN): no inbound variants are generated.
 SINGLE_ENDPOINT = {"wireguard", "openvpn", "l2tp", "cisco", "socks5"}
@@ -1540,31 +1540,42 @@ def subscription_body(u: dict, srv: dict, inbounds: list = None) -> tuple[str, s
     return base64.b64encode(body).decode(), "text/plain"
 
 
-BACKPACK_VERSION = "v1.8.5"
+BACKPACK_VERSION = "v2.0.0"
 # Pinned, hash-verified BackPack installer (white-hat: piping a floating
 # branch to bash turns an upstream compromise into RCE-as-root on both
 # tunnel servers). Bump deliberately per BackPack release: take the commit
 # SHA, download install.sh at that commit, record its sha256 here.
 #
-# v1.8.5, released 2026-09-30. The sha256 below was computed over install.sh
-# fetched at BACKPACK_PIN_COMMIT, and the method was proved first by
-# recomputing the v1.8.2 pair the same way and getting back the hash this
-# panel already recorded. Anything older than the pin cannot read the new
-# backpack://2. setup link (upstream says so itself), and the guide below
-# hands that link out, so the pin and the guide have to move together.
-BACKPACK_PIN_COMMIT = "ff86354bcafbd054e7888e48343145323c9b2207"
-BACKPACK_PIN_SHA256 = "04681e6744b7d5d9d03a6c9b48910a1fd4bcb908bed83f0bf8ad80607a5e0f6e"
+# v2.0.0, released 2026-11-20 - the first upstream release since v1.8.5
+# (v1.9.0 was tagged but its release run failed). The sha256 below was
+# computed over install.sh fetched at BACKPACK_PIN_COMMIT, and the method was
+# proved first by recomputing the v1.8.2 pair the same way and getting back
+# the hash this panel already recorded. v2.0.0 retires the direct udp/quic
+# carriers, adds kernel GRE, rebalances the presets (balance/turbo/
+# aggressive, throughput on the KCP transport only) and puts peer
+# authentication on the plain transports - the guide below describes that
+# release, so the pin and the guide have to move together.
+BACKPACK_PIN_COMMIT = "2d254553cda2c52ac2b1add6ee82d0e49d6ceb3c"
+BACKPACK_PIN_SHA256 = "8fa8f07ecc14d1124cc473ef643bf3c7058a7def65d81954e2c80fe15e7417a9"
 
-# Named performance presets the v1.8.4+ wizards offer. The guide used to hard
-# code Turbo, which left the operator with nothing to choose and no way to ask
-# for a gentler profile on a route that punishes an aggressive one.
-BACKPACK_PRESETS = ["turbo", "aggressive", "conservative", "custom"]
+# Named performance presets the v2.0.0 wizards offer (internal/manage/
+# tunnelspec/preset.go: PresetOptions). Balance is the small-VPS profile,
+# Turbo stays the recommended default, Aggressive buys gaming headroom, and
+# Throughput is the odd one out: it only suits the plain udp+kcp+fec
+# transport, so the schema refuses it on anything else. The v1.8-era
+# "conservative" and "custom" choices no longer exist upstream; the schema
+# still accepts them so a stored node survives a round trip, and the form
+# labels them as retired.
+BACKPACK_PRESETS = ["balance", "turbo", "aggressive", "throughput"]
 
-# Carriers that are set up from the Iran server and carried by the setup link
-# (v1.8.4 listed them in this order). Kept as data because the guide, the form
-# and the schema all have to agree on which carriers are direct, and three
-# copies of that list is how the panel ended up missing `sni`.
-BACKPACK_DIRECT_CARRIERS = ["xdi", "pck", "udp", "quic", "ip-spoof", "sni"]
+# Carriers that are set up from the Iran server and carried by the setup
+# link. v2.0.0 removed the direct udp and quic carriers and added kernel GRE
+# (plain IP protocol 47, unencrypted - the guide says so); PCK became the
+# paqet engine, which forwards ports but no longer routes a whole subnet.
+# Kept as data because the guide, the form and the schema all have to agree
+# on which carriers are direct, and three copies of that list is how the
+# panel ended up missing `sni`.
+BACKPACK_DIRECT_CARRIERS = ["xdi", "pck", "gre", "ip-spoof", "sni"]
 
 
 def _bp_optional(node: dict) -> str:
@@ -1613,6 +1624,9 @@ def backpack_guide(node: dict, token: str) -> str:
         # Added upstream in v1.8.4 among the direct carriers and moved onto the
         # setup-link wizard in v1.8.5. The panel could not offer it before.
         "sni": "SNI Spoofing",
+        # v2.0.0: plain kernel GRE as a direct carrier (it also has an ip6gre
+        # variant the wizard picks from the address family).
+        "gre": "GRE (kernel)",
     }
     tlabel = transport_labels.get(node["transport"], node["transport"])
     # No "e.g." placeholder as config: empty means tunnel-port-only (plus
@@ -1623,7 +1637,7 @@ def backpack_guide(node: dict, token: str) -> str:
     preset = (node.get("preset") or "turbo").strip() or "turbo"
     optional = _bp_optional(node)
     is_direct = node["transport"] in BACKPACK_DIRECT_CARRIERS or \
-        node["transport"] in ("icmp", "udp", "quic", "tcp-pck")
+        node["transport"] in ("icmp", "gre")
 
     # v1.8.4 moved both wizards onto this question list, and v1.8.5 ended them
     # on a setup link instead of a second round of manual answers.
@@ -1690,8 +1704,9 @@ Pick ONE:
 
   Only a name is asked. Applying the SAME link again UPDATES that tunnel in
   place - new transport, new port, same name - so this is also how you change
-  an existing tunnel after editing it here. That is new in {BACKPACK_VERSION};
-  older builds refused a link they had already applied.
+  an existing tunnel after editing it here (true since v1.8.5; older builds
+  refused a link they had already applied, and v2.0.0 keeps it, rolling the
+  kharej back to what it was if the new settings will not start).
 
 ----------------------------------------------------------------
 STEP 3 - Verify
@@ -1710,15 +1725,34 @@ NOTES
   the TCP MSS clamp it implies. Nothing is installed and nothing is left behind.
   (This replaced Link Test, and Speed Test and Game Latency Test are gone as of
   upstream v1.8.4.)
-* Only WSS proves the far end is really your Iran server: since {BACKPACK_VERSION}
-  the server answers the upgrade with X-Backpack-Proof, a MAC of the TLS session
-  under the tunnel token. Plain TCP, TCP Mux, WS and UDP authenticate nothing
-  about the far end, so on an untrusted path prefer WSS, or Stealth / PCK /
-  KCP / QUIC.
+* Only WSS proves the far end by TLS: the server answers the upgrade with
+  X-Backpack-Proof, a MAC of the TLS session under the tunnel token. Since
+  v2.0.0 the PLAIN transports prove both ends too: tcp, tcpmux, ws, wsmux and
+  udp run a challenge/response on the token instead of sending it, and every
+  address the server sends is sealed with the session's key. A setup link
+  built by v2.0.0 marks the tunnel peer_auth = "required", so a kharej
+  installed from this guide refuses the old open handshake from the start;
+  against an older (pre-2.0) other end the first connect takes 8-16 s longer
+  while the ends find out what the far side speaks. Peer authentication is
+  still not encryption: on an untrusted path prefer WSS, or Stealth / PCK /
+  KCP / QUIC, whose traffic is encrypted or custom-built.
 * WSS needs a certificate configured, and answers probes with a decoy site.
+* PCK carries FORWARDED PORTS and nothing routed: since v2.0.0 it is the
+  paqet engine - port forwarding over KCP with libpcap-built frames - with
+  no interface, no tunnel address and no MTU. For routed traffic use a direct
+  carrier instead (xDi, SNI Spoofing, IP Spoofing or GRE).
 * If Iran cannot accept inbound, use Direct mode instead (wizard -> Direct ->
-  carrier: xDi, PCK, UDP, Quic, IP Spoofing, SNI Spoofing). Iran dials out, so
-  no inbound port is needed at all.
+  carrier: xDi, PCK, GRE, IP Spoofing, SNI Spoofing). Iran dials out, so
+  no inbound port is needed at all. GRE is plain kernel GRE (IP protocol 47)
+  and is NOT encrypted; the wizard, the panel and the health screen all say
+  so. Where a route passes it, it is the cheapest tunnel there is.
+* The wizard tunes the tunnel with one of four presets: Balance (light on CPU
+  and RAM - small or shared VPS), Turbo (the recommended default), Aggressive
+  (maximum gaming headroom, more CPU) and - on the udp+kcp+fec transport
+  only - Throughput (maximum bandwidth, trades steady ping for speed). The
+  v1.8-era Conservative and Custom choices are retired upstream; if this
+  guide still names one, re-apply the closest current preset in the wizard
+  (Conservative is closest to Balance) or answer the manual-tuning questions.
 * A tunnel can be capped: the panel writes <name>.quota.json beside the config
   and the engine enforces it, taking the tunnel offline when the total is
   reached and bringing it back within two seconds of the cap being raised. No

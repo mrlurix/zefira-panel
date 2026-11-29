@@ -139,9 +139,16 @@ OFFLINE_SUITES = [
     ("update_status_latency_test.py", "update page never waits on GitHub"),
     # The panel pinned BackPack v1.8.2 while upstream shipped v1.8.3,
     # v1.8.4 and v1.8.5, and the setup guide still described the wizard
-    # those releases retired. 99 checks over the pin, the sni carrier, the
-    # four per-tunnel options and every guide line, each proved red.
-    ("backpack_tunnel_test.py", "BackPack v1.8.5 tunnel capabilities"),
+    # those releases retired. Updated for v2.0.0: the retired direct
+    # udp/quic carriers, kernel GRE, the rebalanced presets and the plain
+    # transports' peer authentication. 121 checks over the pin, the
+    # carriers, the per-tunnel options and every guide line, each proved red.
+    ("backpack_tunnel_test.py", "BackPack v2.0.0 tunnel capabilities"),
+    # The Settings page laid its cards out with CSS columns, which is how a
+    # tall card left a hole under a short neighbour and a lone card left its
+    # group's right half empty. A real grid now, with deliberate groups -
+    # and every field the old page carried, checked here. Offline.
+    ("settings_ui_test.py", "the redesigned settings page keeps its fields"),
     # The AI fetch validates eff_base, pins its IP and strips the key for
     # local targets, then fetches a `url` it built separately. The safety
     # rests on the two agreeing, and only reading enforced that. Measured:
@@ -242,7 +249,7 @@ OFFLINE_SUITES = [
 ]
 
 
-def wait_up(timeout=40):
+def wait_up(timeout=90):
     end = time.time() + timeout
     while time.time() < end:
         try:

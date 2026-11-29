@@ -26,8 +26,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 PANEL = os.path.join(ROOT, "templates", "panel.html")
 I18N = os.path.join(ROOT, "static", "i18n.js")
 
-GROUP_KEYS = ("settings.intro", "settings.core", "settings.net", "settings.ops")
-EXPECTED_GROUPS = 3
+GROUP_KEYS = ("settings.intro", "settings.serverNet", "settings.secAccess",
+              "settings.aiTitle", "settings.dataAct")
+EXPECTED_GROUPS = 4
 
 # Controls whose absence would mean a dead button or an unbound handler.
 CRITICAL_IDS = (
@@ -74,8 +75,8 @@ def checks(panel, i18n, baseline):
         spans.setdefault(m.group(1), []).append((m.start(), i))
 
     out = {
-        "the section is split into three topic groups": len(groups) == EXPECTED_GROUPS,
-        "each group is a settings-grid": len(re.findall(r'<div class="settings-grid">', sec))
+        "the section is split into four topic groups": len(groups) == EXPECTED_GROUPS,
+        "each group is a settings-grid": len(re.findall(r'<div class="settings-grid[ "]', sec))
         == EXPECTED_GROUPS,
         "the intro line carries an i18n key": 'data-i18n="settings.intro"' in sec,
         "no control was lost by the split": counts(panel) == baseline,
@@ -147,7 +148,7 @@ def main():
 
     def drop_grid(panel_text):
         """Remove the grid wrappers, which is what flattening really does."""
-        return re.sub(r'<div class="settings-grid">', '<div class="flat-grid">', panel_text)
+        return re.sub(r'<div class="settings-grid[^"]*"', '<div class="flat-grid"', panel_text)
 
     def drop_one_control(panel_text):
         """Simulate the truncation that dropped 25 controls the first time."""
@@ -157,9 +158,9 @@ def main():
     mutations = [
         ("ungroup the grids", panel, drop_grid(panel),
          ["each group is a settings-grid"]),
-        ("remove one i18n key from ru only", i18n, strip_key("ru", "settings.core"),
+        ("remove one i18n key from ru only", i18n, strip_key("ru", "settings.serverNet"),
          ["group labels exist in ru"]),
-        ("remove one i18n key from fa only", i18n, strip_key("fa", "settings.ops"),
+        ("remove one i18n key from fa only", i18n, strip_key("fa", "settings.dataAct"),
          ["group labels exist in fa"]),
         ("rename a control id", panel, drop_one_control(panel), []),
     ]

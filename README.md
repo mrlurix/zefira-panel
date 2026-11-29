@@ -36,7 +36,7 @@ Prefer to read it first? Download, look, then run that exact copy:
 ```bash
 d="$(mktemp -d)"                       # a private dir only you can read
 curl -fsSL -o "$d/install.sh" \
-  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.65/install.sh
+  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.66/install.sh
 less "$d/install.sh"
 sudo bash "$d/install.sh"
 rm -rf "$d"
@@ -46,7 +46,7 @@ rm -rf "$d"
 > straight into a root shell, so if you care which code runs as root, use the
 > second form: it lands in a directory `mktemp` just created for you (a fixed
 > `/tmp/zefira-inst` could be pre-created by another local user, and `mkdir -p`
-> succeeds silently on a directory it does not own), and the `v1.15.65` tag pins
+> succeeds silently on a directory it does not own), and the `v1.15.66` tag pins
 > the installer itself.
 >
 > The installer then clones the panel source at the release tag it ships with.
@@ -150,8 +150,8 @@ same code path if you need concurrent writers.
 
 ### Running the tests
 
-There are 62 test suites. 18 hit the running panel from the outside and
-44 are static guards that need nothing running. One command runs all 62:
+There are 63 test suites. 18 hit the running panel from the outside and
+45 are static guards that need nothing running. One command runs all 63:
 
 ```bash
 python run_all_tests.py http://127.0.0.1:8000 admin YOURPASS
@@ -195,6 +195,7 @@ python readme_i18n_test.py                                 # README translations
 python telegram_hint_test.py                               # telegram error hints
 python api_scope_test.py                                   # API token scope control
 python settings_guard_test.py                              # settings + download guards
+python settings_ui_test.py                                 # the redesigned settings page keeps its fields
 python restore_guard_test.py                               # restore + snapshot + token cap guards
 python harness_login_test.py                               # harness can reach its admin
 python release_notes_test.py                               # assistant not stale

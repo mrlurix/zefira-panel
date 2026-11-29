@@ -515,19 +515,75 @@ td strong { font-weight: 700; letter-spacing: .3px; }
 .empty-state { text-align: center; color: var(--muted); padding: 36px 0 20px; font-size: 13.5px; }
 
 /* ============ SETTINGS ============ */
-
-.settings-grid { columns: 2; column-gap: 16px; }
-.settings-grid > * { break-inside: avoid; margin-bottom: 16px; min-width: 0; }
-.settings-grid .card { padding: 16px 18px; }
+/* A real grid, not CSS columns: the columns layout balanced column HEIGHTS,
+   which is exactly how a very tall card (Server / Hosts) left a hole under a
+   short neighbour (password) — and a lone card in a two-column flow left the
+   right half of its group empty. Cards now pair by design: full-width cards
+   span every column, paired cards share a row, and a lone card gets a
+   single-column grid sized to it, so no group shows an empty half. */
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(430px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.settings-grid > * { margin-bottom: 0; min-width: 0; }
+.settings-grid .card { padding: 18px 20px; }
 .settings-grid .card-head { margin-bottom: 10px; }
 .settings-grid .field { margin-bottom: 12px; }
-.settings-grid .hint { margin-top: 8px; }
+.settings-grid .hint { margin-top: 8px; font-size: 12.5px; }
 .settings-grid .sep { margin: 12px 0; }
-.settings-grid .audit-list { max-height: 260px; }
+.settings-grid .audit-list { max-height: 320px; }
 .settings-grid .sec-list li { padding: 7px 0; }
-@media (max-width: 900px) { .settings-grid { columns: 1; } }
+/* A lone card in its own group: one readable column, no empty half. */
+.settings-grid--single { grid-template-columns: minmax(0, 760px); }
+.settings-grid--full { grid-template-columns: minmax(0, 1fr); }
+.span-full { grid-column: 1 / -1; }
+/* The eight port inputs of Server / Hosts: a tidy row of four on a desktop,
+   two on a tablet, one on a phone. */
+.port-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 10px 14px;
+  margin-bottom: 4px;
+}
+.port-grid .field { margin-bottom: 4px; }
+/* The events toolbar: the filter next to the count, the refresh button
+   already living in the card head. */
+.audit-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.audit-filter {
+  max-width: 220px;
+  background: var(--card-2);
+  border-color: var(--border);
+}
+.audit-count { color: var(--muted); font-size: 12px; }
+/* What the last restore actually did, kept on the page instead of vanishing
+   with its toast. */
+.restore-result {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--muted);
+  white-space: pre-line;
+  word-break: break-word;
+}
+@media (max-width: 900px) {
+  .settings-grid { grid-template-columns: minmax(0, 1fr); }
+  .settings-grid--single { grid-template-columns: minmax(0, 1fr); }
+  /* Higher specificity than the global .field-row below, which would
+     otherwise win the two-column rule at every width. */
+  .settings-grid .field-row { grid-template-columns: 1fr; }
+}
 .form-card .btn { margin-top: 6px; }
-.hint { color: var(--muted); font-size: 12px; margin-top: 14px; line-height: 1.8; }
+.hint { color: var(--muted); font-size: 12.5px; margin-top: 14px; line-height: 1.8; }
 .hint.warn-text { color: var(--orange); }
 .hint.ok-text { color: var(--green); }
 

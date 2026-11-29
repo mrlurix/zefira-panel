@@ -703,13 +703,23 @@ Transport = Literal[
     # SNI Spoofing: listed among the direct carriers upstream in v1.8.4 and
     # moved onto the setup-link wizard in v1.8.5. The panel could not offer it.
     "sni",
+    # v2.0.0: kernel GRE as a direct carrier (plain IP protocol 47, unencrypted;
+    # the wizard picks the gre or ip6gre variant from the address family).
+    "gre",
 ]
 
-# Named performance presets the v1.8.4+ wizards offer. Kept here because the
-# schema has to reject anything upstream will not take, and this is the same
-# list protocols.BACKPACK_PRESETS - imported rather than retyped, so the two
-# cannot drift apart.
-BACKPACK_PRESET_VALUES = ("turbo", "aggressive", "conservative", "custom")
+# Named performance presets. v2.0.0 rebalanced the four v1.8-era choices into
+# balance / turbo / aggressive, plus throughput - which only suits the plain
+# udp+kcp+fec transport, where this process runs the congestion control itself
+# (upstream: PresetSuitsTransport). "conservative" and "custom" no longer
+# exist upstream; they are accepted ONLY so a node stored by an older panel
+# still round-trips through PUT /api/nodes/{id} instead of becoming
+# uneditable. The form no longer offers them as new choices and the guide
+# tells the operator to re-apply the closest current preset.
+BACKPACK_PRESET_VALUES = ("balance", "turbo", "aggressive", "throughput",
+                          "conservative", "custom")
+# What NEW nodes may be set to (the form's own list mirrors protocols).
+BACKPACK_PRESET_LIVE_VALUES = ("balance", "turbo", "aggressive", "throughput")
 
 # One host per comma-separated item: an IP, a domain or a CDN edge. The same
 # HOST_CORE the two address fields already use, so a backup address is held to
@@ -727,14 +737,31 @@ class TunnelNodeIn(BaseModel):
     tunnel_port: StrictInt = Field(ge=1, le=65535)
     forwarded_ports: str = Field(default="", max_length=200, pattern=HOST_PORT_PAIRS_RE)
     udp_forward: bool = False
-    # BackPack v1.8.5 options. Every default is upstream's own default.
-    preset: Literal["turbo", "aggressive", "conservative", "custom"] = "turbo"
+    # BackPack v2.0.0 options. Every default is upstream's own default. The
+    # two retired v1.8-era names stay in the Literal so a stored node still
+    # passes validation; the validator below keeps throughput on the one
+    # transport upstream applies it to.
+    preset: Literal["balance", "turbo", "aggressive", "throughput",
+                    "conservative", "custom"] = "turbo"
     # 0 means no limit, which upstream shows as infinity. The ceiling is the
     # largest preset on offer (10 TB) times a wide margin, not an arbitrary one.
     traffic_limit_gb: StrictInt = Field(default=0, ge=0, le=1024000)
     # 0 is off, upstream's default. The wizard's own dial is hourly.
     restart_hours: StrictInt = Field(default=0, ge=0, le=8760)
     backup_hosts: str = Field(default="", max_length=253, pattern=BACKUP_HOSTS_RE)
+
+    @model_validator(mode="after")
+    def _throughput_is_kcp_only(self):
+        # Upstream v2.0.0 (PresetSuitsTransport): the Throughput preset only
+        # suits the plain udp+kcp+fec transport - the one transport where this
+        # process runs the congestion control itself. On the other KCP-family
+        # carriers (xdi, spoof, pck) it would promise bandwidth the hand-built
+        # packets cannot deliver, and on a TCP-based transport every knob it
+        # changes belongs to the kernel.
+        if self.preset == "throughput" and self.transport != "kcp":
+            raise ValueError(
+                "the throughput preset only applies to the udp + kcp + fec transport")
+        return self
 
     @field_validator("forwarded_ports", mode="after")
     @classmethod
