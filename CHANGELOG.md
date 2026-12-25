@@ -3,6 +3,11 @@
 Every release, newest first. Generated from [`docs/changelog.html`](docs/changelog.html), which is the source of
 truth; run `python docs/gen_changelog.py` after editing that page.
 
+## v1.15.68 - The internal plans left the public tree
+
+- **The public site tree carried internal planning documents.** The MCP-server plan and its design spec from the October agentic work sat inside docs/, so GitHub Pages served them raw next to the real pages - implementation notes on a public site. They were referenced by nothing but each other and are removed from the repository (kept in git history); the Liquid-tag scan that guards the docs build still runs over what remains.
+- **A repository sweep removed the one helper nothing referenced.** find_duplicate_ids.py checked panel markup for duplicated DOM ids, but no suite, script or document ever called it - its sibling checkers are wired into the suites, this one was not. Removed; git history keeps it. Nothing in the panel changed in this release: the 72-suite harness passes green on the cleaned tree.
+
 ## v1.15.67 - Multi-admin, resellers and user groups
 
 - **The panel became multi-admin.** Admins now carry a role - owner, admin, reseller, support or viewer - enforced by a deny-by-default capability matrix in the backend on every request, never by hiding buttons. Admin management is owner-only and guard-railed (the last active owner can neither be demoted nor disabled), and a role change, a disable or a password reset invalidates that admin's live sessions and API tokens immediately. Resellers are scoped to their own customers at the data layer - somebody else's customer answers 404 exactly like a missing one, so no probe can map another seller's book - with per-reseller allocation limits on customer count and total volume, and the usage counters stay owner/admin-only so a reseller cannot hand out free traffic.
@@ -344,7 +349,7 @@ The update-page latency check compared a cold read against a FIXED fraction of a
 
 ## v1.15.14 - One backslash in the version corrupted every asset URL in the site
 
-- **The version went straight into a regex replacement.** Measured against a copy of the real docs tree, passing 9\1 turned every ?v=34 into ?v=9assets/style.css?v=108?v=&#49;06 - because \1 is a backreference to the matched path - and the script exited 0 having written that to every asset URL on the site. A plausible typo, or a Windows path pasted into the version slot, silently and completely broke the docs.
+- **The version went straight into a regex replacement.** Measured against a copy of the real docs tree, passing 9\1 turned every ?v=34 into ?v=9assets/style.css?v=109?v=&#49;06 - because \1 is a backreference to the matched path - and the script exited 0 having written that to every asset URL on the site. A plausible typo, or a Windows path pasted into the version slot, silently and completely broke the docs.
 - **The version is now digits-only, and the directory cannot be given at all.** A cache-buster can only be a number, and rejecting the input names the mistake instead of quietly doing nothing. With one argument the directory cannot be passed either - the obvious thing to do - and a non-existent directory made the script rewrite zero files while still printing that it was setting every asset URL.
 
 ## v1.15.13 - The installer's SSL block appended to .env through a symlink, as root
