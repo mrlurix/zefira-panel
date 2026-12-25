@@ -1050,10 +1050,6 @@ def clash_yaml(u: dict, srv: dict, blocked: list = None, inbounds: list = None) 
     return "\n".join(lines) + "\n"
 
 
-def true_val():
-    return True
-
-
 FILE_EXT = {
     "vless": ".txt", "reality": ".txt", "vmess": ".txt", "trojan": ".txt", "ss": ".txt",
     "hysteria2": ".txt", "wireguard": ".conf", "openvpn": ".ovpn",

@@ -3,6 +3,11 @@
 Every release, newest first. Generated from [`docs/changelog.html`](docs/changelog.html), which is the source of
 truth; run `python docs/gen_changelog.py` after editing that page.
 
+## v1.15.69 - The dead code left the product
+
+- **A dead-code sweep removed three items nothing referenced.** A reference-checked scan over every module found exactly three dead spots: a stub function in protocols.py (true_val) that only returned True, an unreferenced helper in test_isolation.py (sensitive_paths, whose companion constant keeps its in-module use), and a local import shutil as _shutil inside the panel's pre-restore snapshot routine that shadowed nothing and was never called - the routine's real uses resolve through the module-level import. All three are removed; git history keeps them. The scan itself was fixed once mid-work: the first pass missed dotted references, and the corrected scan is the one that found exactly these three.
+- **Nothing in the panel changed.** No behaviour, protocol, security control or installer path moved: the removed lines had zero callers (verified bare AND dotted references repo-wide), the restore path the edited function serves is re-proven by its suites, and the release pin now ships exactly this tree. The 72-suite harness passes green on this tree; the installer's byte-comparison of the tag's product files matches it.
+
 ## v1.15.68 - The internal plans left the public tree
 
 - **The public site tree carried internal planning documents.** The MCP-server plan and its design spec from the October agentic work sat inside docs/, so GitHub Pages served them raw next to the real pages - implementation notes on a public site. They were referenced by nothing but each other and are removed from the repository (kept in git history); the Liquid-tag scan that guards the docs build still runs over what remains.
@@ -349,7 +354,7 @@ The update-page latency check compared a cold read against a FIXED fraction of a
 
 ## v1.15.14 - One backslash in the version corrupted every asset URL in the site
 
-- **The version went straight into a regex replacement.** Measured against a copy of the real docs tree, passing 9\1 turned every ?v=34 into ?v=9assets/style.css?v=109?v=&#49;06 - because \1 is a backreference to the matched path - and the script exited 0 having written that to every asset URL on the site. A plausible typo, or a Windows path pasted into the version slot, silently and completely broke the docs.
+- **The version went straight into a regex replacement.** Measured against a copy of the real docs tree, passing 9\1 turned every ?v=34 into ?v=9assets/style.css?v=111?v=&#49;06 - because \1 is a backreference to the matched path - and the script exited 0 having written that to every asset URL on the site. A plausible typo, or a Windows path pasted into the version slot, silently and completely broke the docs.
 - **The version is now digits-only, and the directory cannot be given at all.** A cache-buster can only be a number, and rejecting the input names the mistake instead of quietly doing nothing. With one argument the directory cannot be passed either - the obvious thing to do - and a non-existent directory made the script rewrite zero files while still printing that it was setting every asset URL.
 
 ## v1.15.13 - The installer's SSL block appended to .env through a symlink, as root

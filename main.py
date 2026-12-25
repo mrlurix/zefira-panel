@@ -6209,8 +6209,6 @@ def _snapshot_db_before_restore() -> None:
     Never fails the restore: all errors are swallowed to debug log.
     """
     try:
-        import shutil as _shutil
-
         # Only SQLite has a file to copy. On the documented external-DB
         # install (DATABASE_URL -> Postgres/MySQL) instance/zefira.db does not
         # exist, and this function returned silently - so the restore wiped

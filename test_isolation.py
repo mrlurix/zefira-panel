@@ -93,11 +93,6 @@ def repo_is_disposable_copy() -> bool:
         return False
 
 
-def sensitive_paths() -> tuple[str, ...]:
-    """Absolute paths of the files in the real instance/ worth hashing."""
-    return tuple(str(REAL_INSTANCE / n) for n in SENSITIVE_NAMES)
-
-
 def check_writable_path(path, what: str = "test path") -> str:
     """Return the canonical path, or raise RealInstanceAccessError.
 
