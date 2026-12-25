@@ -8,7 +8,7 @@
  *   npm ci
  *   set TELEGRAM_BOT_TOKEN=...      (from @BotFather; Linux: export)
  *   set ZEFIRA_URL=https://panel.example.com
- *   set ZEFIRA_API_TOKEN=zfp_...    (Panel -> Settings -> API Tokens -> scope "bot")
+ *   set ZEFIRA_API_TOKEN=zfp_...    (Panel -> Developer API -> API Tokens -> scope "bot")
  *   set TG_PROVIDER_TOKEN=...       (from @BotFather, for paid Stars plans)
  *   node bot.js
  *

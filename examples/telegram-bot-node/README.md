@@ -8,7 +8,7 @@ Requires **Node.js 24 LTS or newer** (the bot uses the built-in `fetch` and
 npm ci
 set TELEGRAM_BOT_TOKEN=...       # from @BotFather (Windows: set, Linux: export)
 set ZEFIRA_URL=https://panel.example.com
-set ZEFIRA_API_TOKEN=zfp_...    # Panel -> Settings -> API Tokens -> Create with scope "bot"
+set ZEFIRA_API_TOKEN=zfp_...    # Panel -> Developer API -> API Tokens -> Create with scope "bot"
 node bot.js
 ```
 

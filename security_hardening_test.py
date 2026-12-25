@@ -19,7 +19,11 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+# TASK 003-F: this suite is OFFLINE by default; its live probes run only when
+# an operator names a target explicitly. The old silent 127.0.0.1 default could
+# mutate whatever panel happened to listen there.
+LIVE_TARGET = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else ""
+BASE = LIVE_TARGET or "http://127.0.0.1:8000"
 ADMIN = sys.argv[2] if len(sys.argv) > 2 else "admin"
 PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "YOUR_PASSWORD"
 AUTH = {}
@@ -72,6 +76,9 @@ def _absorb(headers):
 
 
 def login():
+    if not LIVE_TARGET:
+        print("no live target given - skipping the live probes")
+        return False
     st, body = req("POST", "/api/login",
                    {"username": ADMIN, "password": PASSWORD}, auth=False)
     if st != 200:

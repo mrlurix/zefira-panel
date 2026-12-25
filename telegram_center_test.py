@@ -42,9 +42,18 @@ import uuid
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8011"
+sys.path.insert(0, ROOT)
+import test_isolation  # noqa: E402
+BASE = test_isolation.live_base()
 ADMIN = sys.argv[2] if len(sys.argv) > 2 else "admin"
 PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "YOUR_PASSWORD"
+
+# TASK 003-F: the second panel started below is a THROWAWAY copy - its DB,
+# tokens and audit rows live in WS, never in the real instance/.
+WS, INSTANCE = test_isolation.panel_workspace(
+    "zefira_tgcenter_",
+    extra_files=("mcp_tools.py", "mcp_protocol.py", "mcp_exec.py",
+                 "mcp_server.py"))
 
 AUTH = {"X-Requested-With": "XMLHttpRequest"}
 COOKIE = {"v": ""}
@@ -449,8 +458,9 @@ def _read_calls(path):
         return []
     return [c for c in raw.split("###CALL###") if c.strip()]
 
-env = dict(os.environ, ZEFIRA_TG_SSH=ssh_stub, ZEFIRA_TG_SCP=scp_stub,
-           ZEFIRA_ADMIN_USERNAME="admin", ZEFIRA_ADMIN_PASSWORD=PASSWORD)
+env = test_isolation.subprocess_env(
+    ZEFIRA_TG_SSH=ssh_stub, ZEFIRA_TG_SCP=scp_stub,
+    ZEFIRA_ADMIN_USERNAME="admin", ZEFIRA_ADMIN_PASSWORD=PASSWORD)
 # The panel needs the panel's own interpreter: this suite may run under the
 # system python, which has no uvicorn.
 PANEL_PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
@@ -459,7 +469,7 @@ if not os.path.exists(PANEL_PY):
 proc2 = subprocess.Popen(
     [PANEL_PY, "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
      "--port", str(PORT2), "--no-server-header", "--no-proxy-headers"],
-    cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cwd=WS, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     up = False
     for _ in range(200):
@@ -533,6 +543,8 @@ finally:
         proc2.wait(timeout=15)
     except Exception:
         proc2.kill()
+    import shutil
+    shutil.rmtree(WS, ignore_errors=True)
 
 print()
 print("== 7. the panel HTML carries the Management Center ==")

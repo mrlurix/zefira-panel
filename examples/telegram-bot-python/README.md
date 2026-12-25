@@ -6,7 +6,7 @@ Telegram shop bot for the Zefira panel. See `bot.py` (one file, ~120 lines).
 pip install -r requirements.txt
 set TELEGRAM_BOT_TOKEN=...       # from @BotFather (Windows: set, Linux: export)
 set ZEFIRA_URL=https://panel.example.com
-set ZEFIRA_API_TOKEN=zfp_...    # Panel -> Settings -> API Tokens -> Create with scope "bot"
+set ZEFIRA_API_TOKEN=zfp_...    # Panel -> Developer API -> API Tokens -> Create with scope "bot"
 set TG_PROVIDER_TOKEN=...       # from @BotFather, Stars - enables paid plans
 python bot.py
 ```

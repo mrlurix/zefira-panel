@@ -28,6 +28,26 @@ PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
 if not os.path.exists(PY):
     PY = sys.executable
 
+# TASK 003-E: this harness RESETS the instance database between suites (see
+# RESET_SQL below: it deletes the admins table), so running it inside a
+# checkout of live data would destroy the operator's panel. It refuses unless
+# the instance is provably disposable - the whole repository is a copy under
+# the temp directory - or the operator explicitly overrides.
+import test_isolation  # noqa: E402
+
+if os.environ.get("ZEFIRA_ALLOW_REAL_INSTANCE_TESTS", "").strip() == "1":
+    print("[warn] ZEFIRA_ALLOW_REAL_INSTANCE_TESTS=1: "
+          "the harness may reset the REAL instance/")
+else:
+    try:
+        test_isolation.check_disposable_repo()
+    except test_isolation.RealInstanceAccessError as exc:
+        print("[REFUSED] %s" % exc)
+        print("  Run the harness on a disposable copy of the repository, or")
+        print("  set ZEFIRA_ALLOW_REAL_INSTANCE_TESTS=1 if you really mean")
+        print("  to reset live data.")
+        sys.exit(2)
+
 SUITES = [
     ("feature_test.py", "feature coverage"),
     ("security_test.py", "security / abuse"),
@@ -35,6 +55,24 @@ SUITES = [
     ("attack_test.py", "live attack probes"),
     ("attack_quota_test.py", "quota / schema boundaries"),
     ("attack_paths_test.py", "operator paths / restore"),
+    # TASK 001-B: multi-admin + RBAC, live: independent accounts, deny-by-default
+    # authorization per role, last-owner protection, session revocation on
+    # disable/role change, dead tokens for disabled admins, and the role
+    # backfill migration.
+    ("admin_rbac_test.py", "multi-admin + RBAC"),
+    # TASK 001-D: user groups, live: CRUD, defaults filling create blanks,
+    # allowed-protocol constraint, assignment/move/unassign, group filter,
+    # per-group counters and the SAFE delete (customers kept, ungrouped).
+    ("user_groups_test.py", "user groups"),
+    # TASK 001-E: bulk user operations, live: enable/disable/extend/volume/
+    # set_group/clear_group over explicit id lists, per-user results,
+    # duplicate-id dedup (no double-apply), missing/denied rows, audit.
+    ("bulk_ops_test.py", "bulk user operations"),
+    # TASK 001-F: periodic quotas, live: set/clear per user, create-with-
+    # quota, group default, lifetime accumulator (reset-usage and PATCH both
+    # preserve it), stale-anchor cycle roll (atomic, no double reset), and
+    # the periodic cap blocking /sub until the boundary passes.
+    ("periodic_quota_test.py", "periodic quotas"),
     ("frontend_bugs_test.py", "front-end regressions"),
     ("panel_sections_test.py", "panel sections end-to-end"),
     # SECURITY.md must not restate a coverage figure: it said thirty-five
@@ -238,6 +276,31 @@ OFFLINE_SUITES = [
     # never at risk, and it starts its own panel on its own port.
     ("restore_report_test.py", "the restore report says what was lost"),
     # STATIC: it copies the application and the instance directory to a
+    # temporary directory, works on the COPY, and starts its own panel on its
+    # own port. A backup must round-trip the TASK 001 state it exported
+    # (ownership, group, lifetime usage, periodic quota, user_groups).
+    ("restore_integrity_test.py", "backup/restore keeps every exported field"),
+    # STATIC and deterministic: it runs the REAL patch/reset/rollover functions
+    # against a throwaway database in a temporary app copy, pausing threads on
+    # SQLAlchemy cursor events (no sleeps) so a rollover lands between another
+    # operation's read and write. It reproduced the lost update before the fix.
+    ("periodic_quota_concurrency_test.py", "quota accounting under concurrency"),
+    # STATIC: it seeds a throwaway database in a temporary app copy with
+    # synthetic admins/users and calls the REAL group-listing function as
+    # owner, admin and two resellers. F-03 was the global per-group counters
+    # being handed to resellers, who may only ever see their own customers.
+    ("reseller_group_isolation_test.py", "reseller group counters are scoped"),
+    # STATIC: it drives the REAL PATCH and bulk functions against a throwaway
+    # database in a temporary app copy. F-04 was allowed_protocols being
+    # checked at create time but silently bypassed on every group MOVE.
+    ("group_protocol_isolation_test.py", "group protocol policy on moves"),
+    # TASK 003-E: the real instance/ is protected from tests. It proves the
+    # reusable guard refuses direct/relative/canonical/junction paths into the
+    # live data and accepts temp ones, that mcp_conformance runs in a guarded
+    # workspace, and that an environment resolving to the real instance exits
+    # 2 after creating nothing there.
+    ("real_instance_guard_test.py", "tests cannot write the real instance"),
+    # STATIC: it copies the application and the instance directory to a
     # temporary directory, works on the COPY, and starts its own panel
     # on its own port.
     ("mcp_client_ip_test.py", "an MCP call is attributed to its caller"),
@@ -348,8 +411,11 @@ for _s in (sys.stdout, sys.stderr):
 # generated a random one, so every suite's login failed with 401 and the whole
 # harness looked broken. The admin row is deleted in RESET_SQL above, so this
 # is the path that actually provisions the account the suites log in with.
-CHILD_ENV = dict(
-    os.environ,
+# Built through subprocess_env() so an inherited DATABASE_URL cannot point
+# every child at a database outside the workspace: RESET_SQL above only ever
+# clears the local instance/zefira.db, so a child on an external URL would be
+# reset and tested in two different places (TASK 003-P, F-04).
+CHILD_ENV = test_isolation.subprocess_env(
     PYTHONUNBUFFERED="1",
     ZEFIRA_ADMIN_USERNAME=ADMIN,
     ZEFIRA_ADMIN_PASSWORD=PASSWORD,

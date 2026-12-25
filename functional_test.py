@@ -11,7 +11,8 @@ import sys
 import urllib.error
 import urllib.request
 
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+import test_isolation  # noqa: E402
+BASE = test_isolation.live_base()
 ADMIN = sys.argv[2] if len(sys.argv) > 2 else "admin"
 PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "YOUR_PASSWORD"
 # The panel's own port, used for the "server node is online" probe. Parsed

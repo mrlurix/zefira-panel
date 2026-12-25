@@ -2,7 +2,6 @@ import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
-
 from sqlalchemy import (
     Boolean,
     Column,
@@ -106,16 +105,47 @@ class Admin(Base):
     password_hash = Column(String(256), nullable=False)
     token_version = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, nullable=False, default=utcnow)
+    # TASK 001-B: role-based access control. The single legacy admin (and
+    # every admin that predates the column) is migrated to "owner", which
+    # reproduces exactly the power that admin already had, so existing
+    # panels keep working unchanged. New admins created through the panel
+    # get an explicit role; the DEFAULT below exists only so the ORM and
+    # the migration agree.
+    role = Column(String(16), nullable=False, default="owner", index=True)
+    # Disabled admins keep their row (audit history, templates, ownership)
+    # but cannot log in; disabling also bumps token_version, which revokes
+    # every live session.
+    is_active = Column(Boolean, nullable=False, default=True)
+    last_login_at = Column(DateTime, nullable=True)
+    last_login_ip = Column(String(64), nullable=True)
+    # TASK 001-C: reseller allocation limits. NULL = unlimited. Enforced in
+    # the API at user-create/top-up time; a reseller can never change their
+    # own limits (PATCH /api/admins is owner-only).
+    max_users = Column(Integer, nullable=True)
+    max_total_volume_gb = Column(Float, nullable=True)
 
     def to_backup_dict(self) -> dict:
         # A hand-edited NULL created_at used to raise AttributeError here and
         # 500 the whole backup download.
         created = self.created_at or utcnow()
         return {
+            # The id is source-database local and is NEVER used to import an
+            # admin (restore refuses admin rows by design). It is exported so a
+            # restore can resolve a customer's owner_admin_id back to the
+            # admin's USERNAME, which is the only stable key across databases.
+            "id": self.id,
             "username": safe_text(self.username),
             "password_hash": safe_text(self.password_hash),
             "token_version": self.token_version,
             "created_at": created.isoformat(timespec="seconds"),
+            # Newer panels write these; restore refuses admin rows either
+            # way, so the extra keys are informational. An older panel
+            # reading a newer backup ignores them (its schema accepts the
+            # dict shape it knows).
+            "role": safe_text(self.role or "owner"),
+            "is_active": self.is_active,
+            "max_users": self.max_users,
+            "max_total_volume_gb": self.max_total_volume_gb,
         }
 
 
@@ -139,6 +169,28 @@ class VpnUser(Base):
     token_sha = Column(String(64), unique=True, nullable=True, index=True)
     secret_data = Column(Text, nullable=False, default="")
     is_active = Column(Boolean, nullable=False, default=True)
+    # TASK 001-C: reseller ownership. NULL = a panel-level customer (created
+    # by an owner/admin). A reseller-role admin's requests are scoped to the
+    # rows whose owner_admin_id is their own id — the scoping lives in the
+    # API layer, never in the client.
+    owner_admin_id = Column(Integer, nullable=True, index=True)
+    # TASK 001-F: lifetime usage accumulator. A manual reset moves the cycle
+    # usage into the lifetime total instead of destroying history; other
+    # paths (patch absolute/add) update it below.
+    total_used_gb = Column(Float, nullable=False, default=0.0)
+    # TASK 001-D: group membership. NULL = ungrouped (the historical state);
+    # deleting a group nulls this, it never deletes customers.
+    group_id = Column(Integer, nullable=True, index=True)
+    # TASK 001-F: PERIODIC QUOTA. NULL quota_period = no periodic quota (the
+    # historical behaviour: one volume_gb quota that a manual reset clears).
+    # When set, the panel computes the next reset from the anchor and, at the
+    # boundary, moves used_gb into the lifetime accumulator in ONE atomic
+    # UPDATE (no double reset, no lost history).
+    quota_period = Column(String(12), nullable=True)  # daily|weekly|monthly|custom
+    quota_period_days = Column(Integer, nullable=True)  # custom interval length
+    quota_reset_anchor = Column(DateTime, nullable=True)  # cycle start
+    quota_last_reset = Column(DateTime, nullable=True)
+    quota_period_volume_gb = Column(Float, nullable=True)  # per-cycle cap
     start_on_first_use = Column(Boolean, nullable=False, default=False)
     duration_days = Column(Integer, nullable=True)
     device_limit = Column(Integer, nullable=True)
@@ -160,6 +212,19 @@ class VpnUser(Base):
             "username": safe_text(self.username),
             "protocols": self.protocols_list(),
             "note": safe_text(self.note),
+            "owner_admin_id": self.owner_admin_id,
+            "group_id": self.group_id,
+            "total_used_gb": round(self.total_used_gb or 0.0, 4),
+            "quota_period": safe_text(self.quota_period or ""),
+            "quota_period_days": self.quota_period_days,
+            "quota_reset_anchor": (
+                self.quota_reset_anchor.isoformat(timespec="seconds") + "Z"
+                if self.quota_reset_anchor else None
+            ),
+            "quota_last_reset": (                self.quota_last_reset.isoformat(timespec="seconds") + "Z"
+                if self.quota_last_reset else None
+            ),
+            "quota_period_volume_gb": self.quota_period_volume_gb,
             "volume_gb": round(self.volume_gb or 0, 4),
             "used_gb": round(self.used_gb or 0, 4),
             "token": parse_token(self.token),
@@ -221,6 +286,20 @@ class VpnUser(Base):
             "device_limit": self.device_limit,
             "start_on_first_use": self.start_on_first_use,
             "duration_days": self.duration_days,
+            "owner_admin_id": self.owner_admin_id,
+            "group_id": self.group_id,
+            "total_used_gb": self.total_used_gb,
+            "quota_period": safe_text(self.quota_period or ""),
+            "quota_period_days": self.quota_period_days,
+            "quota_reset_anchor": (
+                self.quota_reset_anchor.isoformat(timespec="seconds") + "Z"
+                if self.quota_reset_anchor else None
+            ),
+            "quota_last_reset": (
+                self.quota_last_reset.isoformat(timespec="seconds") + "Z"
+                if self.quota_last_reset else None
+            ),
+            "quota_period_volume_gb": self.quota_period_volume_gb,
             "last_fetch_at": (
                 self.last_fetch_at.isoformat(timespec="seconds") + "Z" if self.last_fetch_at else None
             ),
@@ -316,6 +395,86 @@ def parse_secret_map(secret_data: str) -> dict:
 def _seal_token_on_write(mapper, connection, target):
     if target.token and not token_is_sealed(target.token):
         target.token, target.token_sha = seal_token(target.token)
+
+
+class UserGroup(Base):
+    """TASK 001-D: a named bucket of customers with reusable plan defaults.
+
+    Policies are DEFAULTS, not edits: changing a group never rewrites the
+    customers already in it (the requirement is explicit about that). They
+    fill in the blanks of a create-with-group_id request the way a template
+    does, and allowed_protocols additionally constrains what such a request
+    may ask for.
+    """
+
+    __tablename__ = "user_groups"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(40), unique=True, nullable=False)
+    note = Column(Text, nullable=False, default="")
+    # CSV lists, same storage convention as VpnUser.protocols.
+    default_protocols = Column(Text, nullable=False, default="")
+    allowed_protocols = Column(Text, nullable=False, default="")
+    default_volume_gb = Column(Float, nullable=True)
+    default_days = Column(Integer, nullable=True)
+    default_device_limit = Column(Integer, nullable=True)
+    # Comma-separated server_nodes ids a group's customers may be served
+    # from. Empty = unrestricted (the historical behaviour).
+    allowed_node_ids = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+    # TASK 001-F: group default periodic quota policy. Applied to NEW users
+    # created into the group (and never retroactively rewritten).
+    quota_period = Column(String(12), nullable=True)
+    quota_period_volume_gb = Column(Float, nullable=True)
+
+    def _csv(self, raw: str) -> list:
+        return [safe_text(p) for p in (raw or "").split(",") if p]
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": safe_text(self.name),
+            "note": safe_text(self.note),
+            "default_protocols": self._csv(self.default_protocols),
+            "allowed_protocols": self._csv(self.allowed_protocols),
+            "default_volume_gb": self.default_volume_gb,
+            "default_days": self.default_days,
+            "default_device_limit": self.default_device_limit,
+            "allowed_node_ids": [
+                int(x) for x in self._csv(self.allowed_node_ids)
+                if str(x).isdigit()
+            ],
+            "quota_period": safe_text(self.quota_period or ""),
+            "quota_period_volume_gb": self.quota_period_volume_gb,
+            "created_at": (
+                self.created_at.isoformat(timespec="seconds") + "Z"
+                if self.created_at else None
+            ),
+        }
+
+    def to_backup_dict(self, node_names: dict | None = None) -> dict:
+        """Backup shape: same data as to_dict, plus the keys a RESTORE needs.
+
+        `id` is the SOURCE id: it is exported only so a user row's group_id can
+        be traced back to a group NAME (names are unique, ids are not portable).
+        `allowed_node_ids` is a server-node id list, and ids are local to the
+        database too, so the node NAMES are exported beside them: a restore
+        remaps by name and never pins a group to an unrelated node.
+        """
+        node_ids = [
+            int(x) for x in self._csv(self.allowed_node_ids)
+            if str(x).isdigit()
+        ]
+        names = []
+        for nid in node_ids:
+            name = (node_names or {}).get(nid)
+            if name and name not in names:
+                names.append(name)
+        data = self.to_dict()
+        data["id"] = self.id
+        data["allowed_node_names"] = names
+        return data
 
 
 class Setting(Base):
@@ -661,6 +820,26 @@ def _migration_steps(dialect_name):
                     exc_info=True)
         return _run
 
+    def _plain_index(table, column, name):
+        """A migration step that creates a NON-unique index.
+
+        _index above is UNIQUE on purpose (token_digest is an HMAC lookup
+        key that must be one-to-one). owner_admin_id must be indexed for the
+        reseller scoping filter but MUST NOT be unique: one reseller owns
+        many customers, and a unique index there turns the second create
+        into a 500. (Measured: the UNIQUE spelling passed the first create
+        and exploded with IntegrityError on the second.)
+        """
+        def _run(self, conn):
+            try:
+                conn.execute(text("CREATE INDEX IF NOT EXISTS %s ON %s (%s)"
+                                  % (name, table, column)))
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "could not create index %s on %s(%s)", name, table, column,
+                    exc_info=True)
+        return _run
+
     def _blank_backfill(column):
         def _run(self, conn):
             try:
@@ -674,6 +853,17 @@ def _migration_steps(dialect_name):
         try:
             conn.execute(text("UPDATE api_tokens SET scopes='full' "
                               "WHERE scopes IS NULL"))
+        except Exception:
+            pass
+
+    def _admin_role_backfill(self, conn):
+        # Every admin that predates the role column is an owner: that is
+        # exactly the power it already had, so the upgrade changes nothing
+        # for an existing panel. NULLs from a hand-edited row are folded to
+        # the same default instead of poisoning every later role check.
+        try:
+            conn.execute(text("UPDATE admins SET role='owner' "
+                              "WHERE role IS NULL OR role=''"))
         except Exception:
             pass
 
@@ -743,6 +933,41 @@ def _migration_steps(dialect_name):
         _add("user_templates", "device_limit", "device_limit INTEGER"),
         _add("api_tokens", "scopes", "scopes VARCHAR(16) NOT NULL DEFAULT 'full'"),
         _add("api_tokens", "expires_at", f"expires_at {dt_ddl}"),
+        # TASK 001-B: multi-admin / RBAC columns. Additive; every pre-existing
+        # admin row is backfilled to role='owner' by _admin_role_backfill below,
+        # so an upgraded panel behaves exactly as before.
+        # is_active gets its OWN default of TRUE/1: the shared bool_ddl
+        # defaults to 0, and ALTER TABLE ADD COLUMN applies that default to
+        # EVERY existing row — which would disable the one real admin the
+        # moment the panel upgraded, on every install at once.
+        _add("admins", "role", "role VARCHAR(16) NOT NULL DEFAULT 'owner'"),
+        _add("admins", "is_active",
+             "is_active BOOLEAN NOT NULL DEFAULT TRUE" if dialect_name == "postgresql"
+             else "is_active BOOLEAN NOT NULL DEFAULT 1"),
+        _add("admins", "last_login_at", f"last_login_at {dt_ddl}"),
+        _add("admins", "last_login_ip", "last_login_ip VARCHAR(64)"),
+        # TASK 001-C: reseller allocation limits (NULL = unlimited).
+        _add("admins", "max_users", "max_users INTEGER"),
+        _add("admins", "max_total_volume_gb", "max_total_volume_gb REAL"),
+        # Reseller ownership of customers. Nullable: every pre-existing row
+        # (and every owner/admin-created row) stays a panel-level customer.
+        # NON-unique index — see _plain_index above.
+        _add("vpn_users", "owner_admin_id", "owner_admin_id INTEGER"),
+        _plain_index("vpn_users", "owner_admin_id", "ix_vpn_users_owner_admin_id"),
+        # TASK 001-F: periodic quota columns (NULL = feature off per row).
+        _add("vpn_users", "total_used_gb", "total_used_gb REAL NOT NULL DEFAULT 0"),
+        _add("vpn_users", "quota_period", "quota_period VARCHAR(12)"),
+        _add("vpn_users", "quota_period_days", "quota_period_days INTEGER"),
+        _add("vpn_users", "quota_reset_anchor", f"quota_reset_anchor {dt_ddl}"),
+        _add("vpn_users", "quota_last_reset", f"quota_last_reset {dt_ddl}"),
+        _add("vpn_users", "quota_period_volume_gb", "quota_period_volume_gb REAL"),
+        # ...and the group-level default periodic quota.
+        _add("user_groups", "quota_period", "quota_period VARCHAR(12)"),
+        _add("user_groups", "quota_period_volume_gb", "quota_period_volume_gb REAL"),
+        # TASK 001-D: group membership (NULL = ungrouped; deleting a group
+        # nulls it, it never deletes customers).
+        _add("vpn_users", "group_id", "group_id INTEGER"),
+        _plain_index("vpn_users", "group_id", "ix_vpn_users_group_id"),
         # BackPack v1.8.5 per-tunnel options. Each defaults to the value
         # upstream itself defaults to, so an existing tunnel keeps its meaning:
         # turbo, no limit, no restart schedule, no backup addresses.
@@ -754,6 +979,7 @@ def _migration_steps(dialect_name):
         _blank_backfill("secret_data"),
         _blank_backfill("protocols"),
         _scopes_backfill,
+        _admin_role_backfill,
         _protocols_backfill,
         _token_seal,
     ]

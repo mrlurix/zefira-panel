@@ -44,6 +44,16 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+import test_isolation  # noqa: E402
+
+# TASK 003-F: the live API comparison runs against a THROWAWAY panel copy;
+# its database, token and audit rows live in WS, never in instance/. The
+# documentation it reads stays the read-only file in ROOT.
+WS, INSTANCE = test_isolation.panel_workspace(
+    "zefira_apishapes_",
+    extra_files=("mcp_tools.py", "mcp_protocol.py", "mcp_exec.py",
+                 "mcp_server.py"))
+
 PORT = 8198
 BASE = "http://127.0.0.1:%d" % PORT
 DOC = os.path.join(ROOT, "docs", "api.html")
@@ -121,7 +131,8 @@ proc = subprocess.Popen(
     [os.path.join(ROOT, ".venv", "Scripts", "python.exe"), "-m", "uvicorn",
      "main:app", "--host", "127.0.0.1", "--port", str(PORT),
      "--no-server-header", "--no-proxy-headers"],
-    cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cwd=WS, env=test_isolation.subprocess_env(),
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 live = {}
 POLY = {}
 try:
@@ -161,7 +172,7 @@ try:
         except Exception:
             return r.status, blob.decode("utf-8", "replace"), ct
 
-    cred = io.open(os.path.join(ROOT, "instance", "first-run-credentials.txt"),
+    cred = io.open(os.path.join(INSTANCE, "first-run-credentials.txt"),
                    encoding="utf-8", errors="replace").read()
     U = re.search(r"(?im)^\s*(?:username|user|admin)\s*[:=]\s*(\S+)",
                   cred).group(1)
@@ -224,6 +235,8 @@ finally:
         proc.wait(timeout=25)
     except Exception:
         proc.kill()
+    import shutil
+    shutil.rmtree(WS, ignore_errors=True)
 
 
 def same_keys(name, documented, real):

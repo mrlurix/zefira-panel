@@ -30,7 +30,8 @@ def _nav_section_count():
     return len(set(_re.findall(r'data-section="([a-z]+)"', html)))
 
 
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+import test_isolation  # noqa: E402
+BASE = test_isolation.live_base()
 ADMIN = sys.argv[2] if len(sys.argv) > 2 else "admin"
 PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "YOUR_PASSWORD"
 

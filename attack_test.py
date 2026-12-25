@@ -17,13 +17,27 @@ import urllib.parse
 import urllib.request
 import uuid
 
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+import test_isolation  # noqa: E402
+
+BASE = test_isolation.live_base()
 ADMIN = sys.argv[2] if len(sys.argv) > 2 else "admin"
 PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "YOUR_PASSWORD"
 HOSTPORT = tuple(urllib.parse.urlparse(BASE).netloc.split(":")[:2]) or ("127.0.0.1", "80")
 if len(HOSTPORT) == 1:
     HOSTPORT = (HOSTPORT[0], "443" if BASE.startswith("https") else "80")
 DB_PATH = sys.argv[4] if len(sys.argv) > 4 else "instance/zefira.db"
+# TASK 003-F: the poison-row scenario WRITES the panel database. Refuse the
+# whole run up front when that database is the real instance of a normal
+# checkout: a guard here (not inside the try below) means no panel mutation
+# happens first. Exit 2 = nothing was proven, never a pass.
+try:
+    SAFE_DB_PATH = test_isolation.check_test_database(
+        DB_PATH, "attack_test database")
+except test_isolation.RealInstanceAccessError as exc:
+    print("[REFUSED] %s" % exc)
+    sys.exit(2)
 
 # Payload names contain non-ASCII / RTL / zero-width characters; the Windows
 # console defaults to cp1252 and would crash the reporter itself.
@@ -839,7 +853,7 @@ st, _, _ = req("POST", "/api/users", json.dumps({
     "note": "seed"}), AUTH)
 try:
     import sqlite3
-    db = sqlite3.connect(DB_PATH)
+    db = sqlite3.connect(SAFE_DB_PATH)
     db.execute("UPDATE vpn_users SET note=? WHERE username='poisonrow'",
                (b"bad \xed\xa0\x80 note",))   # lone surrogate, CESU-8
     db.commit()

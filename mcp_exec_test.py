@@ -26,6 +26,16 @@ try:
 except Exception:
     pass
 
+import test_isolation  # noqa: E402
+
+# TASK 003-F: the live round trip below runs against a THROWAWAY panel copy:
+# its database, token and audit rows live in WS and never in the real
+# instance/. The guard refuses the run if WS ever resolves back to real data.
+WS, INSTANCE = test_isolation.panel_workspace(
+    "zefira_mcpexec_",
+    extra_files=("mcp_tools.py", "mcp_protocol.py", "mcp_exec.py",
+                 "mcp_server.py"))
+
 from mcp_exec import build_call, HttpExecutor, ToolError
 import mcp_tools as T
 
@@ -120,7 +130,8 @@ BASE = "http://127.0.0.1:%d" % PORT
 proc = subprocess.Popen(
     [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
      "--port", str(PORT), "--no-server-header", "--no-proxy-headers"],
-    cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cwd=WS, env=test_isolation.subprocess_env(),
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(200):
         time.sleep(0.25)
@@ -130,7 +141,7 @@ try:
         except Exception:
             continue
 
-    cred = io.open(os.path.join(ROOT, "instance", "first-run-credentials.txt"),
+    cred = io.open(os.path.join(INSTANCE, "first-run-credentials.txt"),
                    encoding="utf-8", errors="replace").read()
     U = re.search(r"(?im)^\s*(?:username|user|admin)\s*[:=]\s*(\S+)",
                   cred).group(1)
@@ -212,6 +223,8 @@ finally:
         proc.wait(timeout=20)
     except Exception:
         proc.kill()
+    import shutil
+    shutil.rmtree(WS, ignore_errors=True)
 
 n = sum(1 for _k, v in ok if v)
 print()

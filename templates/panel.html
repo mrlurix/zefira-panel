@@ -148,6 +148,10 @@
           <option value="usage" data-i18n="users.sortUsage">Sort: Most used</option>
           <option value="name" data-i18n="users.sortName">Sort: Name</option>
         </select>
+        <select id="group-filter" class="mw-190">
+          <option value="" data-i18n="users.filterAllGroups">All groups</option>
+          <option value="0" data-i18n="users.filterNoGroup">Ungrouped</option>
+        </select>
         <button id="export-csv-btn" class="btn btn-ghost btn-sm" title="Export users.csv" data-i18n="users.exportCsv">Export CSV</button>
         <button id="add-user-btn" class="btn btn-primary">
           <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
@@ -170,6 +174,30 @@
         </div>
         <div id="empty-state" class="empty-state hidden">
           <p data-i18n="users.empty">No users found.</p>
+        </div>
+      </div>
+
+      <div class="card form-card" id="groups-card">
+        <div class="card-head"><h2 data-i18n="groups.title">User Groups</h2><button type="button" class="icon-btn" id="groups-refresh">&#8635;</button></div>
+        <p class="hint" data-i18n="groups.hint">Named buckets with reusable plan defaults. Editing a group never rewrites the customers already in it; deleting one only ungroups them.</p>
+        <div class="toolbar" id="groups-manage-bar">
+          <button id="add-group-btn" class="btn btn-primary btn-sm">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span data-i18n="groups.addBtn">Add Group</span>
+          </button>
+        </div>
+        <div class="table-wrap">
+          <table id="groups-table">
+            <thead>
+              <tr>
+                <th data-i18n="groups.thName">Group</th><th data-i18n="groups.thDefaults">Defaults</th><th data-i18n="groups.thUsers">Users</th><th data-i18n="groups.thActions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="groups-tbody"></tbody>
+          </table>
+        </div>
+        <div id="groups-empty" class="empty-state hidden">
+          <p data-i18n="groups.empty">No groups yet.</p>
         </div>
       </div>
     </section>
@@ -870,11 +898,96 @@
           </div>
           <ul class="audit-list" id="audit-list"></ul>
         </div>
+        <div class="card form-card" id="admin-card">
+          <div class="card-head"><h2 data-i18n="admins.title">Admin Accounts</h2><button type="button" class="icon-btn" id="admins-refresh">&#8635;</button></div>
+          <p class="hint" data-i18n="admins.hint">Independent admin accounts with separate logins and roles. The last active owner account can never be demoted or disabled.</p>
+          <div class="toolbar">
+            <button id="add-admin-btn" class="btn btn-primary btn-sm">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+              <span data-i18n="admins.addBtn">Add Admin</span>
+            </button>
+          </div>
+          <div class="table-wrap">
+            <table id="admins-table">
+              <thead>
+                <tr>
+                  <th data-i18n="admins.thUser">Admin</th><th data-i18n="admins.thRole">Role</th><th data-i18n="admins.thLimits">Limits</th><th data-i18n="admins.thStatus">Status</th>
+                  <th data-i18n="admins.thLastLogin">Last login</th><th data-i18n="admins.thActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="admins-tbody"></tbody>
+            </table>
+          </div>
+          <div id="admins-empty" class="empty-state hidden">
+            <p data-i18n="admins.empty">No admin accounts found.</p>
+          </div>
+        </div>
       </div>
     </section>
 
-
   </main>
+</div>
+
+<div id="group-modal" class="modal-overlay hidden">
+  <form id="add-group-form" class="modal" method="post" autocomplete="off">
+    <div class="modal-head"><h2><span data-i18n="groups.addTitle">Add Group</span> <span id="group-edit-id" class="hidden"></span></h2><button type="button" class="icon-btn" id="group-modal-close">&times;</button></div>
+    <label class="field"><span data-i18n="groups.nameLabel">Name (letters, digits, space, _ -)</span><input type="text" name="name" maxlength="40" pattern="[a-zA-Z0-9_\- ]{1,40}" required spellcheck="false"></label>
+    <label class="field"><span data-i18n="groups.noteLabel">Note (optional)</span><input type="text" name="note" maxlength="200"></label>
+    <label class="field"><span data-i18n="groups.defProtos">Default protocols (empty = caller must choose)</span></label>
+    <div class="proto-grid" id="group-def-protos"></div>
+    <label class="field"><span data-i18n="groups.allowProtos">Allowed protocols (empty = all)</span></label>
+    <div class="proto-grid" id="group-allow-protos"></div>
+    <div class="field-row">
+      <label class="field"><span data-i18n="groups.defVolume">Default volume (GB)</span><input type="number" name="volume" min="0.5" max="100000" step="0.5" data-i18n-ph="groups.none" placeholder="—"></label>
+      <label class="field"><span data-i18n="groups.defDays">Default duration (days)</span><input type="number" name="days" min="1" max="3650" data-i18n-ph="groups.none" placeholder="—"></label>
+      <label class="field"><span data-i18n="groups.defDev">Default device limit</span><input type="number" name="device_limit" min="1" max="1000" step="1" data-i18n-ph="groups.none" placeholder="—"></label>
+    </div>
+    <div class="field-row">
+      <label class="field"><span data-i18n="quota.periodLabel">Periodic quota</span>
+        <select name="quota_period" id="group-quota-period">
+          <option value="" data-i18n="quota.off">Off</option>
+          <option value="daily" data-i18n="quota.daily">Daily</option>
+          <option value="weekly" data-i18n="quota.weekly">Weekly</option>
+          <option value="monthly" data-i18n="quota.monthly">Monthly</option>
+        </select>
+      </label>
+      <label class="field"><span data-i18n="quota.volumeLabel">Per-period volume (GB)</span><input type="number" name="quota_period_volume_gb" id="group-quota-volume" min="0.01" max="100000" step="0.5" data-i18n-ph="groups.none" placeholder="—"></label>
+    </div>
+    <p class="hint" data-i18n="groups.defaultsHint">Defaults fill the blanks of a create-in-group request; they never rewrite existing customers.</p>
+    <button type="submit" class="btn btn-primary btn-block" data-i18n="groups.saveBtn">Save Group</button>
+  </form>
+</div>
+
+<div id="admin-modal" class="modal-overlay hidden">
+  <form id="add-admin-form" class="modal" method="post" autocomplete="off">
+    <div class="modal-head"><h2 data-i18n="admins.addTitle">Add Admin Account</h2><button type="button" class="icon-btn" id="admin-modal-close">&times;</button></div>
+    <label class="field"><span data-i18n="admins.userLabel">Username (a-z, 0-9, _)</span><input type="text" name="username" pattern="[a-zA-Z0-9_]{3,32}" required spellcheck="false"></label>
+    <label class="field"><span data-i18n="admins.passLabel">Password (min 10 chars, letters + digits)</span><input type="password" name="password" minlength="10" maxlength="128" required autocomplete="new-password"></label>
+    <label class="field"><span data-i18n="admins.roleLabel">Role</span>
+      <select name="role" id="admin-role-sel">
+        <option value="admin" data-i18n="role.admin">Admin</option>
+        <option value="owner" data-i18n="role.owner">Owner</option>
+        <option value="reseller" data-i18n="role.reseller">Reseller</option>
+        <option value="support" data-i18n="role.support">Support</option>
+        <option value="viewer" data-i18n="role.viewer">Viewer</option>
+      </select>
+    </label>
+    <div id="reseller-limit-fields" class="hidden">
+      <label class="field"><span data-i18n="admins.maxUsers">Max users (empty = unlimited)</span><input type="number" name="max_users" min="0" max="100000" step="1" data-i18n-ph="admins.unlimited" placeholder="unlimited"></label>
+      <label class="field"><span data-i18n="admins.maxVol">Max total volume, GB (empty = unlimited)</span><input type="number" name="max_total_volume_gb" min="0" max="1000000" step="0.5" data-i18n-ph="admins.unlimited" placeholder="unlimited"></label>
+    </div>
+    <p class="hint" data-i18n="admins.addHint">New admins start with the role you pick. Reseller is reserved for a future release.</p>
+    <button type="submit" class="btn btn-primary btn-block" data-i18n="admins.createBtn">Create Admin</button>
+  </form>
+</div>
+
+<div id="admin-pw-modal" class="modal-overlay hidden">
+  <form id="admin-pw-form" class="modal" method="post" autocomplete="off">
+    <div class="modal-head"><h2><span data-i18n="admins.resetPwTitle">Reset password</span> <span id="admin-pw-uname"></span></h2><button type="button" class="icon-btn" id="admin-pw-close">&times;</button></div>
+    <label class="field"><span data-i18n="admins.resetPwLabel">New password (min 10 chars, letters + digits)</span><input type="password" name="new_password" minlength="10" maxlength="128" required autocomplete="new-password"></label>
+    <p class="hint" data-i18n="admins.resetPwHint">All of this admin's sessions and API tokens are revoked immediately.</p>
+    <button type="submit" class="btn btn-primary btn-block" data-i18n="admins.resetPwBtn">Set password</button>
+  </form>
 </div>
 
 <div id="modal-overlay" class="modal-overlay hidden">
@@ -916,6 +1029,21 @@
     </div>
     <label class="field"><span data-i18n="modal.devLimit">Device limit (optional, empty = unlimited)</span><input type="number" name="device_limit" min="1" max="1000" step="1" data-i18n-ph="modal.devLimitPh" placeholder="e.g. 2"></label>
     <label class="field"><span data-i18n="modal.noteOpt">Note (optional)</span><input type="text" name="note" maxlength="200"></label>
+        <label class="field"><span data-i18n="modal.groupOpt">Group (optional — its defaults fill blank plan fields)</span><select id="user-group-sel" name="group_id"><option value="" data-i18n="modal.groupNone">No group</option></select></label>
+    <div class="field-row">
+      <label class="field"><span data-i18n="quota.periodLabel">Periodic quota</span>
+        <select name="quota_period" id="user-quota-period">
+          <option value="" data-i18n="quota.off">Off</option>
+          <option value="daily" data-i18n="quota.daily">Daily</option>
+          <option value="weekly" data-i18n="quota.weekly">Weekly</option>
+          <option value="monthly" data-i18n="quota.monthly">Monthly</option>
+          <option value="custom" data-i18n="quota.custom">Custom</option>
+        </select>
+      </label>
+      <label class="field hidden" id="user-quota-days-wrap"><span data-i18n="quota.daysLabel">Period length (days)</span><input type="number" name="quota_period_days" id="user-quota-days" min="1" max="365" step="1"></label>
+      <label class="field"><span data-i18n="quota.volumeLabel">Per-period volume (GB)</span><input type="number" name="quota_period_volume_gb" id="user-quota-volume" min="0.01" max="100000" step="0.5" data-i18n-ph="quota.volumePh" placeholder="e.g. 2"></label>
+    </div>
+    <p class="hint" data-i18n="quota.createHint">Optional per-cycle cap. It rolls automatically at the boundary and never lowers the lifetime total.</p>
     <button type="submit" class="btn btn-primary btn-block" data-i18n="modal.createBtn">Create User</button>
   </form>
 </div>
@@ -929,6 +1057,21 @@
       <label class="field"><span data-i18n="modal.exactExpiry">Exact expiry (your local time)</span><input type="datetime-local" name="expires"></label>
     </div>
     <label class="field"><span data-i18n="modal.devEdit">Device limit (empty = no change, 0 = unlimited)</span><input type="number" name="device_limit" min="0" max="1000" step="1"></label>
+    <label class="field"><span data-i18n="modal.groupEdit">Group</span><select id="edit-group-sel" name="group_id"><option value="" data-i18n="modal.groupNone">No group</option></select></label>
+    <div class="field-row">
+      <label class="field"><span data-i18n="quota.periodLabel">Periodic quota</span>
+        <select name="set_quota_period" id="edit-quota-period">
+          <option value="" data-i18n="quota.noChange">No change</option>
+          <option value="none" data-i18n="quota.clear">Clear</option>
+          <option value="daily" data-i18n="quota.daily">Daily</option>
+          <option value="weekly" data-i18n="quota.weekly">Weekly</option>
+          <option value="monthly" data-i18n="quota.monthly">Monthly</option>
+          <option value="custom" data-i18n="quota.custom">Custom</option>
+        </select>
+      </label>
+      <label class="field hidden" id="edit-quota-days-wrap"><span data-i18n="quota.daysLabel">Period length (days)</span><input type="number" name="set_quota_period_days" id="edit-quota-days" min="1" max="365" step="1"></label>
+      <label class="field"><span data-i18n="quota.volumeLabel">Per-period volume (GB)</span><input type="number" name="set_quota_period_volume_gb" id="edit-quota-volume" min="0.01" max="100000" step="0.5" data-i18n-ph="quota.volumePh" placeholder="e.g. 2"></label>
+    </div>
     <label class="proto-check wide"><input type="checkbox" name="reset_used"><span data-i18n="modal.resetUsed">Reset used traffic to zero</span></label>
     <p class="hint" data-i18n="modal.exactHint">Setting an exact expiry switches a start-on-first-use user to fixed expiry.</p>
     <button type="submit" class="btn btn-primary btn-block" data-i18n="modal.saveChanges">Save Changes</button>

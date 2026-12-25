@@ -34,7 +34,11 @@ _SHIPPED = "v" + io.open("VERSION", encoding="utf-8").read().strip()
 
 FACTS = [
     (_SHIPPED, "the pinned release in the read-before-you-run example"),
-    ("129%2F129", "the pentest badge"),
+    # Bumped with the suite: attack_test.py was 129 checks when this was typed
+    # and 132 the day the stale badge was caught - it is 132 as of v1.15.66
+    # (verified by a live run). A badge nobody updates is a stale badge; keep
+    # this in step with attack_test.py's own summary line.
+    ("132%2F132", "the pentest badge"),
     ("instance/first-run-credentials.txt", "where first-run credentials land"),
     ("instance/secret.key", "the encryption key path"),
     ("0x4caF4EfDe83784351ED81e39f56e5dB49FE8FE18", "the donation address"),

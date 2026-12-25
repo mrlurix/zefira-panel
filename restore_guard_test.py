@@ -131,7 +131,7 @@ def main_run():
          lambda t: re.sub(r"\.where\(or_\(ApiToken\.expires_at\.is_\(None\), ApiToken\.expires_at > _now\)\)", "", t),
          ["token cap filters on expires_at", "token cap treats NULL expiry as live"]),
         ("drop the or_ import",
-         lambda t: t.replace("from sqlalchemy import func, or_, select,", "from sqlalchemy import func, select,"),
+         lambda t: t.replace("from sqlalchemy import case, func, or_, select,", "from sqlalchemy import case, func, select,"),
          ["or_ is imported"]),
     ]
     for name, mutate, must_go_red in mutations:

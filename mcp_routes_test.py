@@ -28,6 +28,15 @@ try:
 except Exception:
     pass
 
+import test_isolation  # noqa: E402
+
+# TASK 003-F: the panel below is a THROWAWAY copy - DB, tokens, settings and
+# audit rows live in WS, never in the real instance/.
+WS, INSTANCE = test_isolation.panel_workspace(
+    "zefira_mcproutes_",
+    extra_files=("mcp_tools.py", "mcp_protocol.py", "mcp_exec.py",
+                 "mcp_server.py"))
+
 ok = []
 
 
@@ -42,7 +51,8 @@ BASE = "http://127.0.0.1:%d" % PORT
 proc = subprocess.Popen(
     [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
      "--port", str(PORT), "--no-server-header", "--no-proxy-headers"],
-    cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cwd=WS, env=test_isolation.subprocess_env(),
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(220):
         time.sleep(0.25)
@@ -81,7 +91,7 @@ try:
                 return e.code, raw.decode("utf-8", "replace")
 
     CSRF = {"X-Requested-With": "XMLHttpRequest"}
-    cred = io.open(os.path.join(ROOT, "instance", "first-run-credentials.txt"),
+    cred = io.open(os.path.join(INSTANCE, "first-run-credentials.txt"),
                    encoding="utf-8", errors="replace").read()
     U = re.search(r"(?im)^\s*(?:username|user|admin)\s*[:=]\s*(\S+)",
                   cred).group(1)
@@ -467,6 +477,8 @@ finally:
         proc.wait(timeout=20)
     except Exception:
         proc.kill()
+    import shutil
+    shutil.rmtree(WS, ignore_errors=True)
 
 n = sum(1 for _k, v in ok if v)
 print()

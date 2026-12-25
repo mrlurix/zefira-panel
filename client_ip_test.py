@@ -74,13 +74,20 @@ def resolve(client, xff=None):
 
 # The panel's own trusted-proxy setting, read from the instance. The installer
 # writes 127.0.0.1 for the same-host nginx case.
+import pathlib  # noqa: E402
 import sqlite3  # noqa: E402
 DB = os.path.join(ROOT, "instance", "zefira.db")
 try:
-    con = sqlite3.connect(DB)
-    row = con.execute("SELECT value FROM settings WHERE key='trusted_proxies'"
-                      ).fetchone()
-    con.close()
+    # Read-ONLY: a plain connect() opens the live database read-write, and
+    # closing the last connection to a WAL database can checkpoint the WAL
+    # into it. mode=ro also refuses to CREATE the file when it is missing.
+    con = sqlite3.connect(pathlib.Path(DB).resolve().as_uri() + "?mode=ro",
+                          uri=True)
+    try:
+        row = con.execute("SELECT value FROM settings WHERE key='trusted_proxies'"
+                          ).fetchone()
+    finally:
+        con.close()
 except Exception:
     row = None
 print("  the panel's trusted_proxies setting: %r" % (row[0] if row else None,))

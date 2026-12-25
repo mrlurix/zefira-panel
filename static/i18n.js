@@ -1620,3 +1620,238 @@ Object.assign(Z_STRINGS.en, {"event.TG_SHOP": "Shop settings saved", "event.TG_S
 Object.assign(Z_STRINGS.fa, {"event.TG_SHOP": "تنظیمات فروشگاه ذخیره شد", "event.TG_SHOP_OK": "سفارش فروشگاه تحویل شد", "event.TG_CRED": "اعتبارنامه‌های تلگرام به‌روز شد", "event.TG_BOT_START": "بات فروشنده اجرا شد", "event.TG_BOT_STOP": "بات فروشنده متوقف شد", "event.TG_BOT_SEND": "پیام آزمایشی بات فروشنده", "event.TG_PAY_NEW": "سفارش تتراپی ساخته شد", "event.TG_PAY_OK": "پرداخت تتراپی تحویل شد", "event.TG_PAY_ERR": "سفارش تتراپی ناموفق بود", "event.TG_PAY_WEBHOOK": "وب‌هوک تتراپی", "event.TG_REMOTE_CFG": "استقرار راه دور پیکربندی شد", "event.TG_REMOTE": "عمل استقرار راه دور"});
 Object.assign(Z_STRINGS.zh, {"event.TG_SHOP": "商店设置已保存", "event.TG_SHOP_OK": "商店订单已交付", "event.TG_CRED": "Telegram 凭据已更新", "event.TG_BOT_START": "卖家机器人已启动", "event.TG_BOT_STOP": "卖家机器人已停止", "event.TG_BOT_SEND": "卖家机器人测试消息", "event.TG_PAY_NEW": "TetraPay 订单已创建", "event.TG_PAY_OK": "TetraPay 支付已交付", "event.TG_PAY_ERR": "TetraPay 订单失败", "event.TG_PAY_WEBHOOK": "TetraPay webhook", "event.TG_REMOTE_CFG": "远程部署已配置", "event.TG_REMOTE": "远程部署操作"});
 Object.assign(Z_STRINGS.ru, {"event.TG_SHOP": "Настройки магазина сохранены", "event.TG_SHOP_OK": "Заказ магазина доставлен", "event.TG_CRED": "Учётные данные Telegram обновлены", "event.TG_BOT_START": "Бот-продавец запущен", "event.TG_BOT_STOP": "Бот-продавец остановлен", "event.TG_BOT_SEND": "Тестовое сообщение бота-продавца", "event.TG_PAY_NEW": "Заказ TetraPay создан", "event.TG_PAY_OK": "Платёж TetraPay доставлен", "event.TG_PAY_ERR": "Заказ TetraPay не удался", "event.TG_PAY_WEBHOOK": "Вебхук TetraPay", "event.TG_REMOTE_CFG": "Удалённое развёртывание настроено", "event.TG_REMOTE": "Действие удалённого развёртывания"});
+
+Object.assign(Z_STRINGS.en, {
+"admins.title": "Admin Accounts",
+"admins.hint": "Independent admin accounts with separate logins and roles. The last active owner account can never be demoted or disabled.",
+"admins.addBtn": "Add Admin", "admins.addTitle": "Add Admin Account",
+"admins.userLabel": "Username (a-z, 0-9, _)", "admins.passLabel": "Password (min 10 chars, letters + digits)",
+"admins.roleLabel": "Role", "admins.addHint": "New admins start with the role you pick. Reseller is reserved for a future release.",
+"admins.createBtn": "Create Admin",
+"admins.thUser": "Admin", "admins.thRole": "Role", "admins.thStatus": "Status", "admins.thLastLogin": "Last login", "admins.thActions": "Actions",
+"admins.active": "Active", "admins.disabled": "Disabled", "admins.empty": "No admin accounts found.", "admins.you": "you",
+"admins.enable": "Enable", "admins.disable": "Disable",
+"admins.resetPwTitle": "Reset password", "admins.resetPwLabel": "New password (min 10 chars, letters + digits)",
+"admins.resetPwHint": "All of this admin's sessions and API tokens are revoked immediately.", "admins.resetPwBtn": "Set password",
+"cfm.adminEnable": "Enable the admin account \"{name}\"?", "cfm.adminDisable": "Disable the admin account \"{name}\"? Every live session of that admin is signed out immediately.",
+"cfm.adminPromote": "Grant FULL OWNER access (settings, backup/restore, admin management) to this account?",
+"cfm.adminRole": "Change this admin's role to \"{role}\"? The change takes effect immediately and signs out their sessions.",
+"toast.adminCreated": "Admin account \"{name}\" created.", "toast.adminEnabled": "Admin \"{name}\" enabled.",
+"toast.adminDisabled": "Admin \"{name}\" disabled.", "toast.adminRoleSet": "Role updated.", "toast.adminPwSet": "Password updated.",
+"role.owner": "Owner", "role.admin": "Admin", "role.reseller": "Reseller", "role.support": "Support", "role.viewer": "Viewer",
+"event.ADMIN_CREATE": "Admin account created", "event.ADMIN_DISABLE": "Admin account disabled",
+"event.ADMIN_ENABLE": "Admin account enabled", "event.ADMIN_ROLE": "Admin role changed",
+"event.ADMIN_PW_RESET": "Admin password reset by owner", "event.ADMINS_LIST": "Admin list viewed",
+"event.PERMISSION_DENIED": "Permission denied"
+});
+Object.assign(Z_STRINGS.fa, {
+"admins.title": "حساب‌های مدیران",
+"admins.hint": "حساب‌های مدیریتی مستقل با ورود و نقش جداگانه. آخرین حساب Owner فعال هرگز تنزل یا غیرفعال نمی‌شود.",
+"admins.addBtn": "افزودن مدیر", "admins.addTitle": "افزودن حساب مدیر",
+"admins.userLabel": "نام کاربری (a-z، 0-9، _)", "admins.passLabel": "رمز عبور (حداقل ۱۰ نویسه، شامل حرف و رقم)",
+"admins.roleLabel": "نقش", "admins.addHint": "حساب‌های جدید با نقشی که انتخاب می‌کنید شروع می‌کنند. نقش نماینده (Reseller) برای نسخهٔ بعدی رزرو شده است.",
+"admins.createBtn": "ایجاد مدیر",
+"admins.thUser": "مدیر", "admins.thRole": "نقش", "admins.thStatus": "وضعیت", "admins.thLastLogin": "آخرین ورود", "admins.thActions": "عملیات",
+"admins.active": "فعال", "admins.disabled": "غیرفعال", "admins.empty": "حسابی یافت نشد.", "admins.you": "شما",
+"admins.enable": "فعال‌سازی", "admins.disable": "غیرفعال‌سازی",
+"admins.resetPwTitle": "بازنشانی رمز", "admins.resetPwLabel": "رمز جدید (حداقل ۱۰ نویسه، شامل حرف و رقم)",
+"admins.resetPwHint": "تمام سشن‌ها و توکن‌های API این مدیر بلافاصله باطل می‌شوند.", "admins.resetPwBtn": "ثبت رمز",
+"cfm.adminEnable": "حساب مدیر «{name}» فعال شود؟", "cfm.adminDisable": "حساب مدیر «{name}» غیرفعال شود؟ تمام سشن‌های فعال او بلافاصله خارج می‌شوند.",
+"cfm.adminPromote": "دسترسی کامل Owner (تنظیمات، پشتیبان/بازیابی، مدیریت مدیران) به این حساب داده شود؟",
+"cfm.adminRole": "نقش این مدیر به «{role}» تغییر کند؟ تغییر بلافاصله اعمال و سشن‌های او خارج می‌شوند.",
+"toast.adminCreated": "حساب مدیر «{name}» ایجاد شد.", "toast.adminEnabled": "مدیر «{name}» فعال شد.",
+"toast.adminDisabled": "مدیر «{name}» غیرفعال شد.", "toast.adminRoleSet": "نقش به‌روزرسانی شد.", "toast.adminPwSet": "رمز عبور به‌روزرسانی شد.",
+"role.owner": "Owner", "role.admin": "ادمین", "role.reseller": "نماینده", "role.support": "پشتیبانی", "role.viewer": "ناظر",
+"event.ADMIN_CREATE": "حساب مدیر ایجاد شد", "event.ADMIN_DISABLE": "حساب مدیر غیرفعال شد",
+"event.ADMIN_ENABLE": "حساب مدیر فعال شد", "event.ADMIN_ROLE": "نقش مدیر تغییر کرد",
+"event.ADMIN_PW_RESET": "رمز مدیر توسط Owner بازنشانی شد", "event.ADMINS_LIST": "مشاهدهٔ فهرست مدیران",
+"event.PERMISSION_DENIED": "دسترسی رد شد"
+});
+Object.assign(Z_STRINGS.zh, {
+"admins.title": "管理员账号",
+"admins.hint": "独立的管理员账号,各自登录与角色。最后一个活跃的 Owner 账号永远不能被降级或停用。",
+"admins.addBtn": "添加管理员", "admins.addTitle": "添加管理员账号",
+"admins.userLabel": "用户名 (a-z, 0-9, _)", "admins.passLabel": "密码 (至少 10 位,含字母和数字)",
+"admins.roleLabel": "角色", "admins.addHint": "新管理员使用你选择的角色。经销商角色为未来版本预留。",
+"admins.createBtn": "创建管理员",
+"admins.thUser": "管理员", "admins.thRole": "角色", "admins.thStatus": "状态", "admins.thLastLogin": "最近登录", "admins.thActions": "操作",
+"admins.active": "启用", "admins.disabled": "已停用", "admins.empty": "未找到管理员账号。", "admins.you": "你",
+"admins.enable": "启用", "admins.disable": "停用",
+"admins.resetPwTitle": "重置密码", "admins.resetPwLabel": "新密码 (至少 10 位,含字母和数字)",
+"admins.resetPwHint": "该管理员的所有会话和 API 令牌立即作废。", "admins.resetPwBtn": "设置密码",
+"cfm.adminEnable": "启用管理员账号“{name}”?", "cfm.adminDisable": "停用管理员账号“{name}”?该管理员的所有在线会话立即退出。",
+"cfm.adminPromote": "授予此账号完整 Owner 权限(设置、备份/恢复、管理员管理)?",
+"cfm.adminRole": "将此管理员的角色改为“{role}”?更改立即生效并使其会话退出。",
+"toast.adminCreated": "管理员账号“{name}”已创建。", "toast.adminEnabled": "管理员“{name}”已启用。",
+"toast.adminDisabled": "管理员“{name}”已停用。", "toast.adminRoleSet": "角色已更新。", "toast.adminPwSet": "密码已更新。",
+"role.owner": "Owner", "role.admin": "管理员", "role.reseller": "经销商", "role.support": "客服", "role.viewer": "查看者",
+"event.ADMIN_CREATE": "创建管理员账号", "event.ADMIN_DISABLE": "停用管理员账号",
+"event.ADMIN_ENABLE": "启用管理员账号", "event.ADMIN_ROLE": "更改管理员角色",
+"event.ADMIN_PW_RESET": "Owner 重置管理员密码", "event.ADMINS_LIST": "查看管理员列表",
+"event.PERMISSION_DENIED": "权限被拒绝"
+});
+Object.assign(Z_STRINGS.ru, {
+"admins.title": "Учётные записи админов",
+"admins.hint": "Независимые учётные записи администраторов с отдельными входами и ролями. Последний активный Owner никогда не может быть понижен или отключён.",
+"admins.addBtn": "Добавить админа", "admins.addTitle": "Добавить учётную запись админа",
+"admins.userLabel": "Имя пользователя (a-z, 0-9, _)", "admins.passLabel": "Пароль (мин. 10 символов, буквы и цифры)",
+"admins.roleLabel": "Роль", "admins.addHint": "Новые админы получают выбранную роль. Роль реселлера зарезервирована для будущего релиза.",
+"admins.createBtn": "Создать админа",
+"admins.thUser": "Админ", "admins.thRole": "Роль", "admins.thStatus": "Статус", "admins.thLastLogin": "Последний вход", "admins.thActions": "Действия",
+"admins.active": "Активен", "admins.disabled": "Отключён", "admins.empty": "Учётные записи не найдены.", "admins.you": "вы",
+"admins.enable": "Включить", "admins.disable": "Отключить",
+"admins.resetPwTitle": "Сброс пароля", "admins.resetPwLabel": "Новый пароль (мин. 10 символов, буквы и цифры)",
+"admins.resetPwHint": "Все сессии и API-токены этого админа отзываются немедленно.", "admins.resetPwBtn": "Установить пароль",
+"cfm.adminEnable": "Включить учётную запись админа «{name}»?", "cfm.adminDisable": "Отключить учётную запись «{name}»? Все активные сессии этого админа завершатся немедленно.",
+"cfm.adminPromote": "Выдать этой учётной записи ПОЛНЫЙ доступ Owner (настройки, резервное копирование/восстановление, управление админами)?",
+"cfm.adminRole": "Изменить роль этого админа на «{role}»? Изменение вступает в силу немедленно, сессии будут завершены.",
+"toast.adminCreated": "Учётная запись «{name}» создана.", "toast.adminEnabled": "Админ «{name}» включён.",
+"toast.adminDisabled": "Админ «{name}» отключён.", "toast.adminRoleSet": "Роль обновлена.", "toast.adminPwSet": "Пароль обновлён.",
+"role.owner": "Owner", "role.admin": "Админ", "role.reseller": "Реселлер", "role.support": "Поддержка", "role.viewer": "Наблюдатель",
+"event.ADMIN_CREATE": "Учётная запись админа создана", "event.ADMIN_DISABLE": "Учётная запись админа отключена",
+"event.ADMIN_ENABLE": "Учётная запись админа включена", "event.ADMIN_ROLE": "Роль админа изменена",
+"event.ADMIN_PW_RESET": "Пароль админа сброшен Owner", "event.ADMINS_LIST": "Просмотр списка админов",
+"event.PERMISSION_DENIED": "Доступ запрещён"
+});
+
+Object.assign(Z_STRINGS.en, {
+"admins.thLimits": "Limits", "admins.unlimited": "unlimited", "admins.editLimits": "Edit allocation limits",
+"admins.maxUsers": "Max users (empty = unlimited)", "admins.maxVol": "Max total volume, GB (empty = unlimited)",
+"admins.promptMaxUsers": "Max users for this reseller (empty = unlimited):",
+"admins.promptMaxVol": "Max total volume in GB (empty = unlimited):",
+"toast.adminLimitsSet": "Allocation limits updated."
+});
+Object.assign(Z_STRINGS.fa, {
+"admins.thLimits": "محدودیت‌ها", "admins.unlimited": "نامحدود", "admins.editLimits": "ویرایش محدودیت‌های تخصیص",
+"admins.maxUsers": "حداکثر کاربر (خالی = نامحدود)", "admins.maxVol": "حداکثر حجم کل به GB (خالی = نامحدود)",
+"admins.promptMaxUsers": "حداکثر تعداد کاربر این نماینده (خالی = نامحدود):",
+"admins.promptMaxVol": "حداکثر حجم کل به GB (خالی = نامحدود):",
+"toast.adminLimitsSet": "محدودیت‌های تخصیص به‌روزرسانی شد."
+});
+Object.assign(Z_STRINGS.zh, {
+"admins.thLimits": "限制", "admins.unlimited": "不限", "admins.editLimits": "编辑配额限制",
+"admins.maxUsers": "最大用户数 (留空 = 不限)", "admins.maxVol": "最大总流量 GB (留空 = 不限)",
+"admins.promptMaxUsers": "该经销商的最大用户数 (留空 = 不限):",
+"admins.promptMaxVol": "最大总流量 GB (留空 = 不限):",
+"toast.adminLimitsSet": "配额限制已更新。"
+});
+Object.assign(Z_STRINGS.ru, {
+"admins.thLimits": "Лимиты", "admins.unlimited": "без лимита", "admins.editLimits": "Изменить лимиты",
+"admins.maxUsers": "Макс. пользователей (пусто = без лимита)", "admins.maxVol": "Макс. общий объём, ГБ (пусто = без лимита)",
+"admins.promptMaxUsers": "Макс. пользователей этого реселлера (пусто = без лимита):",
+"admins.promptMaxVol": "Макс. общий объём в ГБ (пусто = без лимита):",
+"toast.adminLimitsSet": "Лимиты обновлены."
+});
+
+Object.assign(Z_STRINGS.en, {
+"users.filterAllGroups": "All groups", "users.filterNoGroup": "Ungrouped",
+"groups.title": "User Groups", "groups.hint": "Named buckets with reusable plan defaults. Editing a group never rewrites the customers already in it; deleting one only ungroups them.",
+"groups.addBtn": "Add Group", "groups.addTitle": "Add Group",
+"groups.thName": "Group", "groups.thDefaults": "Defaults", "groups.thUsers": "Users", "groups.thActions": "Actions",
+"groups.empty": "No groups yet.", "groups.nameLabel": "Name (letters, digits, space, _ -)",
+"groups.noteLabel": "Note (optional)", "groups.defProtos": "Default protocols (empty = caller must choose)",
+"groups.allowProtos": "Allowed protocols (empty = all)", "groups.defVolume": "Default volume (GB)",
+"groups.defDays": "Default duration (days)", "groups.defDev": "Default device limit",
+"groups.none": "—", "groups.defaultsHint": "Defaults fill the blanks of a create-in-group request; they never rewrite existing customers.",
+"groups.saveBtn": "Save Group", "groups.allowedPre": "allowed:", "groups.activePre": "active: ", "groups.expiredPre": "expired: ",
+"modal.groupOpt": "Group (optional — its defaults fill blank plan fields)", "modal.groupNone": "No group", "modal.groupEdit": "Group",
+"cfm.groupDelete": "Delete the group \"{name}\"? Its customers are NOT deleted — they only become ungrouped.",
+"toast.groupSaved": "Group \"{name}\" saved.", "toast.groupDeleted": "Group deleted (customers kept)."
+});
+Object.assign(Z_STRINGS.fa, {
+"users.filterAllGroups": "همهٔ گروه‌ها", "users.filterNoGroup": "بدون گروه",
+"groups.title": "گروه‌های کاربران", "groups.hint": "سبدهای نام‌دار با پیش‌فرض‌های پلن. ویرایش گروه هرگز مشتریان موجود را بازنویسی نمی‌کند؛ حذف گروه فقط عضویت را خالی می‌کند.",
+"groups.addBtn": "افزودن گروه", "groups.addTitle": "افزودن گروه",
+"groups.thName": "گروه", "groups.thDefaults": "پیش‌فرض‌ها", "groups.thUsers": "کاربران", "groups.thActions": "عملیات",
+"groups.empty": "گروهی وجود ندارد.", "groups.nameLabel": "نام (حروف، رقم، فاصله، _ -)",
+"groups.noteLabel": "یادداشت (اختیاری)", "groups.defProtos": "پروتکل‌های پیش‌فرض (خالی = فراخوان باید انتخاب کند)",
+"groups.allowProtos": "پروتکل‌های مجاز (خالی = همه)", "groups.defVolume": "حجم پیش‌فرض (GB)",
+"groups.defDays": "مدت پیش‌فرض (روز)", "groups.defDev": "سقف دستگاه پیش‌فرض",
+"groups.none": "—", "groups.defaultsHint": "پیش‌فرض‌ها فقط جای خالی‌های درخواست ایجاد را پر می‌کنند؛ هرگز مشتریان موجود را بازنویسی نمی‌کنند.",
+"groups.saveBtn": "ذخیرهٔ گروه", "groups.allowedPre": "مجاز:", "groups.activePre": "فعال: ", "groups.expiredPre": "منقضی: ",
+"modal.groupOpt": "گروه (اختیاری — پیش‌فرض‌هایش فیلدهای خالی را پر می‌کند)", "modal.groupNone": "بدون گروه", "modal.groupEdit": "گروه",
+"cfm.groupDelete": "گروه «{name}» حذف شود؟ مشتریان آن حذف نمی‌شوند — فقط از گروه خارج می‌شوند.",
+"toast.groupSaved": "گروه «{name}» ذخیره شد.", "toast.groupDeleted": "گروه حذف شد (مشتریان حفظ شدند)."
+});
+Object.assign(Z_STRINGS.zh, {
+"users.filterAllGroups": "所有分组", "users.filterNoGroup": "未分组",
+"groups.title": "用户分组", "groups.hint": "带可复用套餐默认值的命名分组。编辑分组不会改写已有客户;删除分组只会取消分组。",
+"groups.addBtn": "添加分组", "groups.addTitle": "添加分组",
+"groups.thName": "分组", "groups.thDefaults": "默认值", "groups.thUsers": "用户", "groups.thActions": "操作",
+"groups.empty": "暂无分组。", "groups.nameLabel": "名称 (字母、数字、空格、_ -)",
+"groups.noteLabel": "备注 (可选)", "groups.defProtos": "默认协议 (留空 = 调用方自选)",
+"groups.allowProtos": "允许的协议 (留空 = 全部)", "groups.defVolume": "默认流量 (GB)",
+"groups.defDays": "默认时长 (天)", "groups.defDev": "默认设备上限",
+"groups.none": "—", "groups.defaultsHint": "默认值只填补在组内创建请求的空缺;从不改写已有客户。",
+"groups.saveBtn": "保存分组", "groups.allowedPre": "允许:", "groups.activePre": "活跃: ", "groups.expiredPre": "过期: ",
+"modal.groupOpt": "分组 (可选 — 其默认值填补空缺字段)", "modal.groupNone": "无分组", "modal.groupEdit": "分组",
+"cfm.groupDelete": "删除分组“{name}”?其客户不会被删除 — 只是取消分组。",
+"toast.groupSaved": "分组“{name}”已保存。", "toast.groupDeleted": "分组已删除 (客户保留)。"
+});
+Object.assign(Z_STRINGS.ru, {
+"users.filterAllGroups": "Все группы", "users.filterNoGroup": "Без группы",
+"groups.title": "Группы пользователей", "groups.hint": "Именованные группы с переиспользуемыми значениями по умолчанию. Правка группы никогда не переписывает уже находящихся в ней клиентов; удаление только убирает их из группы.",
+"groups.addBtn": "Добавить группу", "groups.addTitle": "Добавить группу",
+"groups.thName": "Группа", "groups.thDefaults": "По умолчанию", "groups.thUsers": "Пользователи", "groups.thActions": "Действия",
+"groups.empty": "Групп пока нет.", "groups.nameLabel": "Имя (буквы, цифры, пробел, _ -)",
+"groups.noteLabel": "Заметка (необязательно)", "groups.defProtos": "Протоколы по умолчанию (пусто = выбирает вызывающий)",
+"groups.allowProtos": "Разрешённые протоколы (пусто = все)", "groups.defVolume": "Объём по умолчанию (ГБ)",
+"groups.defDays": "Срок по умолчанию (дней)", "groups.defDev": "Лимит устройств по умолчанию",
+"groups.none": "—", "groups.defaultsHint": "Значения по умолчанию заполняют пропуски запроса на создание; существующих клиентов они не меняют.",
+"groups.saveBtn": "Сохранить группу", "groups.allowedPre": "разрешены:", "groups.activePre": "активных: ", "groups.expiredPre": "истёкших: ",
+"modal.groupOpt": "Группа (необязательно — её значения по умолчанию заполнят пропуски)", "modal.groupNone": "Без группы", "modal.groupEdit": "Группа",
+"cfm.groupDelete": "Удалить группу «{name}»? Её клиенты НЕ удаляются — они лишь перестают быть в группе.",
+"toast.groupSaved": "Группа «{name}» сохранена.", "toast.groupDeleted": "Группа удалена (клиенты сохранены)."
+});
+
+Object.assign(Z_STRINGS.en, {"event.GROUP_CREATE": "User group created", "event.GROUP_PATCH": "User group edited", "event.GROUP_DELETE": "User group deleted (customers kept)"});
+Object.assign(Z_STRINGS.fa, {"event.GROUP_CREATE": "گروه کاربران ایجاد شد", "event.GROUP_PATCH": "گروه کاربران ویرایش شد", "event.GROUP_DELETE": "گروه کاربران حذف شد (مشتریان حفظ شدند)"});
+Object.assign(Z_STRINGS.zh, {"event.GROUP_CREATE": "创建用户分组", "event.GROUP_PATCH": "编辑用户分组", "event.GROUP_DELETE": "删除用户分组 (客户保留)"});
+Object.assign(Z_STRINGS.ru, {"event.GROUP_CREATE": "Группа пользователей создана", "event.GROUP_PATCH": "Группа пользователей изменена", "event.GROUP_DELETE": "Группа пользователей удалена (клиенты сохранены)"});
+
+Object.assign(Z_STRINGS.en, {"event.BULK_OP": "Bulk user operation"});
+Object.assign(Z_STRINGS.fa, {"event.BULK_OP": "عملیات گروهی کاربران"});
+Object.assign(Z_STRINGS.zh, {"event.BULK_OP": "用户批量操作"});
+Object.assign(Z_STRINGS.ru, {"event.BULK_OP": "Массовая операция над пользователями"});
+
+Object.assign(Z_STRINGS.en, {"event.QUOTA_RESET": "Periodic quota cycle rolled"});
+Object.assign(Z_STRINGS.fa, {"event.QUOTA_RESET": "بازنشانی دورهٔ سهمیه"});
+Object.assign(Z_STRINGS.zh, {"event.QUOTA_RESET": "周期配额已重置"});
+Object.assign(Z_STRINGS.ru, {"event.QUOTA_RESET": "Сброс периодической квоты"});
+
+Object.assign(Z_STRINGS.en, {
+  "quota.periodLabel": "Periodic quota", "quota.off": "Off", "quota.noChange": "No change", "quota.clear": "Clear",
+  "quota.daily": "Daily", "quota.weekly": "Weekly", "quota.monthly": "Monthly", "quota.custom": "Custom",
+  "quota.daysLabel": "Period length (days)", "quota.volumeLabel": "Per-period volume (GB)", "quota.volumePh": "e.g. 2",
+  "quota.createHint": "Optional per-cycle cap. It rolls automatically at the boundary and never lowers the lifetime total.",
+  "quota.needPeriod": "Choose a period before entering days or volume.",
+  "quota.needVolume": "A periodic quota needs a per-period volume.",
+  "quota.needDays": "A custom period needs its length in days."
+});
+Object.assign(Z_STRINGS.fa, {
+  "quota.periodLabel": "سهمیهٔ دوره‌ای", "quota.off": "خاموش", "quota.noChange": "بدون تغییر", "quota.clear": "پاک‌کردن",
+  "quota.daily": "روزانه", "quota.weekly": "هفتگی", "quota.monthly": "ماهانه", "quota.custom": "سفارشی",
+  "quota.daysLabel": "طول دوره (روز)", "quota.volumeLabel": "حجم هر دوره (GB)", "quota.volumePh": "مثلاً 2",
+  "quota.createHint": "سقف اختیاری هر دوره. در مرز دوره خودکار بازنشانی می‌شود و هرگز جمع کل عمر را کم نمی‌کند.",
+  "quota.needPeriod": "قبل از واردکردن روز یا حجم، یک دوره انتخاب کنید.",
+  "quota.needVolume": "سهمیهٔ دوره‌ای به حجم هر دوره نیاز دارد.",
+  "quota.needDays": "دورهٔ سفارشی به طول دوره (روز) نیاز دارد."
+});
+Object.assign(Z_STRINGS.zh, {
+  "quota.periodLabel": "周期配额", "quota.off": "关闭", "quota.noChange": "不更改", "quota.clear": "清除",
+  "quota.daily": "每日", "quota.weekly": "每周", "quota.monthly": "每月", "quota.custom": "自定义",
+  "quota.daysLabel": "周期长度 (天)", "quota.volumeLabel": "每周期流量 (GB)", "quota.volumePh": "例如 2",
+  "quota.createHint": "可选的每周期上限。到达边界时自动滚动,且绝不会减少累计总量。",
+  "quota.needPeriod": "请先选择周期,再填写天数或流量。",
+  "quota.needVolume": "周期配额需要每周期流量。",
+  "quota.needDays": "自定义周期需要填写天数。"
+});
+Object.assign(Z_STRINGS.ru, {
+  "quota.periodLabel": "Периодическая квота", "quota.off": "Выкл.", "quota.noChange": "Без изменений", "quota.clear": "Сбросить",
+  "quota.daily": "Ежедневно", "quota.weekly": "Еженедельно", "quota.monthly": "Ежемесячно", "quota.custom": "Свой период",
+  "quota.daysLabel": "Длина периода (дней)", "quota.volumeLabel": "Объём за период (ГБ)", "quota.volumePh": "напр. 2",
+  "quota.createHint": "Необязательный лимит на период. Он автоматически обновляется на границе и никогда не уменьшает общий итог.",
+  "quota.needPeriod": "Сначала выберите период, затем дни или объём.",
+  "quota.needVolume": "Периодической квоте нужен объём за период.",
+  "quota.needDays": "Своему периоду нужна длина в днях."
+});

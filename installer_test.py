@@ -12,7 +12,9 @@ import subprocess
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-ROOT = r"C:\Users\mrlurix\Desktop\laptop pro\zefira"
+# The checkout this suite lives in - a disposable copy when run under
+# run_all_tests.py on a copy, so bash and git stay inside it.
+ROOT = os.path.dirname(os.path.abspath(__file__))
 BASH = r"C:\Program Files\Git\bin\bash.exe"
 sh = io.open(ROOT + r"\install.sh", encoding="utf-8").read()
 # The shell source with comments removed. install.sh is heavily commented, and
@@ -36,9 +38,8 @@ def check(name, cond, detail=""):
 
 
 # ---- 1. it must parse -----------------------------------------------------
-r = subprocess.run([BASH, "-c", "cd '/c/Users/mrlurix/Desktop/laptop pro/zefira' "
-                                 "&& bash -n install.sh"],
-                   capture_output=True, text=True)
+r = subprocess.run([BASH, "-c", "bash -n install.sh"],
+                   capture_output=True, text=True, cwd=ROOT)
 check("install.sh parses under bash", r.returncode == 0, r.stderr.strip()[:120])
 
 # The version-resolution block is EXERCISED, not read. A static check can

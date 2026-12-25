@@ -37,6 +37,15 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+import test_isolation  # noqa: E402
+
+# TASK 003-F: the panel whose log output is read below is a THROWAWAY copy;
+# its database and audit rows live in WS, never in the real instance/.
+WS, INSTANCE = test_isolation.panel_workspace(
+    "zefira_logfmt_",
+    extra_files=("mcp_tools.py", "mcp_protocol.py", "mcp_exec.py",
+                 "mcp_server.py"))
+
 ok = []
 
 
@@ -127,12 +136,12 @@ PORT = 8190
 BASE = "http://127.0.0.1:%d" % PORT
 LOG = os.path.join(os.environ.get("TEMP", "."), "zefira_json_log.txt")
 
-env = dict(os.environ, ZEFIRA_LOG_FORMAT="json", ZEFIRA_LOG_LEVEL="DEBUG")
+env = test_isolation.subprocess_env(ZEFIRA_LOG_FORMAT="json", ZEFIRA_LOG_LEVEL="DEBUG")
 lfh = open(LOG, "wb")
 proc = subprocess.Popen(
     [PANEL_PY, "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
      "--port", str(PORT), "--no-server-header", "--no-proxy-headers"],
-    cwd=ROOT, stdout=lfh, stderr=subprocess.STDOUT, env=env)
+    cwd=WS, stdout=lfh, stderr=subprocess.STDOUT, env=env)
 try:
     up = False
     for _ in range(280):
@@ -195,6 +204,8 @@ finally:
         proc.wait(timeout=25)
     except Exception:
         proc.kill()
+    import shutil
+    shutil.rmtree(WS, ignore_errors=True)
     lfh.close()
 
 n = sum(1 for _k, v in ok if v)

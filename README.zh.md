@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-red.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-live-brightgreen)](https://mrlurix.github.io/zefira-panel/)
-[![Pentest](https://img.shields.io/badge/pentest-129%2F129-success)](https://github.com/mrlurix/zefira-panel/blob/main/attack_test.py)
+[![Pentest](https://img.shields.io/badge/pentest-132%2F132-success)](https://github.com/mrlurix/zefira-panel/blob/main/attack_test.py)
 
 > 🌐 **语言:** [English](README.md) · [فارسی](README.fa.md) · **中文** · [Русский](README.ru.md)
 
@@ -34,13 +34,13 @@ curl -fsSL https://raw.githubusercontent.com/mrlurix/zefira-panel/main/install.s
 ```bash
 d="$(mktemp -d)"                       # 只有你自己能读的私有目录
 curl -fsSL -o "$d/install.sh" \
-  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.66/install.sh
+  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.67/install.sh
 less "$d/install.sh"
 sudo bash "$d/install.sh"
 rm -rf "$d"
 ```
 
-> 两种都可以。单行版本会把当时上游提供的任何代码直接管进 root shell，所以如果你在意**以 root 身份运行的是哪份代码**，就用第二种：它落在 `mktemp` 刚刚为你创建的目录里（固定的 `/tmp/zefira-inst` 可能已被本地其他用户预先创建，而 `mkdir -p` 会在一个自己并不拥有的目录上静默成功），并且 `v1.15.66` 这个 tag 固定了安装脚本本身。
+> 两种都可以。单行版本会把当时上游提供的任何代码直接管进 root shell，所以如果你在意**以 root 身份运行的是哪份代码**，就用第二种：它落在 `mktemp` 刚刚为你创建的目录里（固定的 `/tmp/zefira-inst` 可能已被本地其他用户预先创建，而 `mkdir -p` 会在一个自己并不拥有的目录上静默成功），并且 `v1.15.67` 这个 tag 固定了安装脚本本身。
 >
 > 随后安装脚本会按它自带的发布 tag 克隆面板源码。如果你想更严格地固定到具体提交：
 >
@@ -114,7 +114,11 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000 --no-server-header --no-
 ### 运行测试
 
 这些测试套件从外部打击运行中的面板。先启动面板，然后逐个运行（套件之间重启面板）。也可以一次跑完：`python run_all_tests.py admin YOURPASS`。各套件之间互不依赖顺序，结束时都会把面板恢复到出厂默认设置。
-共 63 套测试：18 套在线（需要正在运行的面板），45 套静态守卫（无需任何东西）。
+共 72 套测试：22 套在线（需要正在运行的面板），50 套静态守卫（无需任何东西）。
+
+请在仓库的副本上运行：测试框架会在各套件之间重置数据库，除非显式设置 `ZEFIRA_ALLOW_REAL_INSTANCE_TESTS=1`，否则不会触碰真实的 `instance/`。
+
+只有显式指定目标面板（URL 参数或 `ZEFIRA_LIVE_TARGET`）时，在线套件才会运行；不存在隐式默认值。
 
 
 **在线套件**——需要正在运行的面板：
@@ -126,6 +130,10 @@ python feature_test.py       http://127.0.0.1:8000 admin YOURPASS  # 功能覆�
 python attack_test.py        http://127.0.0.1:8000 admin YOURPASS  # 实弹攻击探测
 python attack_quota_test.py  http://127.0.0.1:8000 admin YOURPASS  # 配额/模式边界
 python attack_paths_test.py  http://127.0.0.1:8000 admin YOURPASS  # 运维路径
+python admin_rbac_test.py       http://127.0.0.1:8000 admin YOURPASS  # multi-admin + RBAC
+python user_groups_test.py http://127.0.0.1:8000 admin YOURPASS  # user groups
+python bulk_ops_test.py    http://127.0.0.1:8000 admin YOURPASS  # bulk user operations
+python periodic_quota_test.py http://127.0.0.1:8000 admin YOURPASS  # periodic quotas
 python frontend_bugs_test.py http://127.0.0.1:8000 admin YOURPASS  # 前端回归
 python panel_sections_test.py http://127.0.0.1:8000 admin YOURPASS  # 面板各分区
 python security_audit_test.py http://127.0.0.1:8000 admin YOURPASS
@@ -186,6 +194,11 @@ python api_response_shapes_test.py                  # API reference matches real
 python logging_format_test.py                       # the log format, plain and JSON
 python key_loss_test.py                            # a missing master key cannot be silent
 python restore_report_test.py                       # the restore report says what was lost
+python restore_integrity_test.py                    # backup/restore keeps every exported field
+python periodic_quota_concurrency_test.py           # quota accounting under concurrency
+python reseller_group_isolation_test.py             # reseller group counters are scoped
+python group_protocol_isolation_test.py             # group protocol policy on moves
+python real_instance_guard_test.py                  # tests cannot write the real instance
 python mcp_client_ip_test.py                       # an MCP call is attributed to its caller
 python client_ip_test.py                            # who a request is counted as
 python mcp_tools_test.py                                 # the MCP tool table

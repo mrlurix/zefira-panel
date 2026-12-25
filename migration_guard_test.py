@@ -29,6 +29,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import database as _db  # noqa: E402
+import test_isolation  # noqa: E402
 from sqlalchemy import inspect as sa_inspect, text as sa_text  # noqa: E402
 
 fails = []
@@ -53,6 +54,7 @@ def cols(path, table):
 def fresh():
     fd, path = tempfile.mkstemp(prefix="zefira-mig-", suffix=".db")
     os.close(fd)
+    test_isolation.check_writable_path(path, "temp migration db")
     os.unlink(path)
     return Path(path)
 
@@ -175,6 +177,7 @@ check("there is no engine.begin() left wrapping the step list",
 
 for p in (p1, p2):
     try:
+        test_isolation.check_writable_path(p, "temp migration db")
         os.unlink(p)
     except OSError:
         pass

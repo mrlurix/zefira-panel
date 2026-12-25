@@ -6,8 +6,19 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <title data-i18n="docs.titleApi">API Reference — Zefira Docs</title>
+<link rel="canonical" href="https://mrlurix.github.io/zefira-panel/api.html">
+<meta name="description" content="Zefira API reference: every route the panel serves, from auth to subscriptions, with the MCP tools listed.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Zefira">
+<meta property="og:title" content="API Reference — Zefira Docs">
+<meta property="og:description" content="Zefira API reference: every route the panel serves, from auth to subscriptions, with the MCP tools listed.">
+<meta property="og:url" content="https://mrlurix.github.io/zefira-panel/api.html">
+<meta property="og:image" content="https://mrlurix.github.io/zefira-panel/assets/logo.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="API Reference — Zefira Docs">
+<meta name="twitter:description" content="Zefira API reference: every route the panel serves, from auth to subscriptions, with the MCP tools listed.">
 <link rel="icon" href="assets/logo.png">
-<link rel="stylesheet" href="assets/style.css?v=105">
+<link rel="stylesheet" href="assets/style.css?v=108">
 </head>
 <body>
 <header class="topbar">
@@ -47,7 +58,7 @@
 <p class="subtitle" data-i18n="api.subtitle">Cookie-authenticated JSON API for bots and dashboards.</p>
 
 <div class="callout info"><span data-i18n="api.authA">Authenticate with</span> <code>POST /api/login</code> <span data-i18n="api.authB">(keeps the</span> <code>zefira_session</code> <span data-i18n="api.authC">cookie), then send</span> <code>X-Requested-With: XMLHttpRequest</code> <span data-i18n="api.authD">on every mutating call. No OpenAPI explorer is exposed.</span></div>
-<p><b data-i18n="api.botsLabel">Bots &amp; integrations:</b> <span data-i18n="api.botsA">create a long-lived token under</span> <b data-i18n="api.botsSettings">Settings → API Tokens</b> <span data-i18n="api.botsB">with scope</span> <code>full</code> <span data-i18n="api.botsC">(default, everything) or</span> <code>bot</code> <span data-i18n="api.botsD">(least-privilege for resellers:</span> <code>GET /api/me</code>, <code>GET /api/stats</code>, <code>GET /api/users</code>, <code>POST /api/users</code>, <code>GET /api/templates</code><span data-i18n="api.botsE">) and send it as</span> <code>Authorization: Bearer zfp_…</code> <span data-i18n="api.botsF">— no CSRF header needed then.</span> <span data-i18n="api.botsG">Tokens act as the admin that created them (password-gated actions still need the password), are shown once, and can be revoked anytime.</span> <span data-i18n="api.botsH">Bot tokens can create users including</span> <code>start_on_first_use</code> <span data-i18n="api.botsI">(bot-safe: expiry is server-computed) but get</span> <code>403</code> <span data-i18n="api.botsJ">on deletes, patches, backup/restore, settings, tokens and updates.</span></p>
+<p><b data-i18n="api.botsLabel">Bots &amp; integrations:</b> <span data-i18n="api.botsA">create a long-lived token under</span> <b data-i18n="api.botsSettings">Developer API → API Tokens</b> <span data-i18n="api.botsB">with scope</span> <code>full</code> <span data-i18n="api.botsC">(default, everything) or</span> <code>bot</code> <span data-i18n="api.botsD">(least-privilege for resellers:</span> <code>GET /api/me</code>, <code>GET /api/stats</code>, <code>GET /api/users</code>, <code>POST /api/users</code>, <code>GET /api/templates</code><span data-i18n="api.botsE">) and send it as</span> <code>Authorization: Bearer zfp_…</code> <span data-i18n="api.botsF">— no CSRF header needed then.</span> <span data-i18n="api.botsG">Tokens act as the admin that created them (password-gated actions still need the password), are shown once, and can be revoked anytime.</span> <span data-i18n="api.botsH">Bot tokens can create users including</span> <code>start_on_first_use</code> <span data-i18n="api.botsI">(bot-safe: expiry is server-computed) but get</span> <code>403</code> <span data-i18n="api.botsJ">on deletes, patches, backup/restore, settings, tokens and updates.</span></p>
 <p><span data-i18n="api.exampleBotsA">Ready-made reseller bots:</span> <a href="https://github.com/mrlurix/zefira-panel/tree/main/examples/telegram-bot-python" data-i18n="api.exBotPy">Python</a> · <a href="https://github.com/mrlurix/zefira-panel/tree/main/examples/telegram-bot-node" data-i18n="api.exBotNode">Node.js</a> <span data-i18n="api.exampleBotsB">— plans keyboard, account creation, subscription link.</span></p>
 
 <h2 id="auth-account" data-i18n="api.hAuth">Auth &amp; account</h2>
@@ -56,8 +67,16 @@
 <tr><td><span class="badge post">POST</span></td><td><code>/api/login</code></td><td><code>{username, password}</code></td></tr>
 <tr><td><span class="badge post">POST</span></td><td><code>/api/logout</code></td><td><span data-i18n="api.authLogout">Invalidates the session server-side</span> <span data-i18n="api.authLogoutAll">(all devices, this panel has no per-session tracking)</span></td></tr>
 <tr><td><span class="badge get">GET</span> <span class="badge post">POST</span> <span class="badge del">DELETE</span></td><td><code>/api/api-tokens…</code> · <code>/api/api-tokens/{id}</code> · <code>/api/api-tokens/self-test</code></td><td data-i18n="api.authTokens">Bot tokens: list, create (once-only secret), revoke. Creating one requires the admin password; a new token expires after 180 days (<code>expires_in_days</code>, 0 = never, max 20 per admin). <code>self-test</code> POSTs the candidate secret back and reports whether it authenticates, so you can tell a working token from a typo without spending a real call on it.</td></tr>
-<tr><td><span class="badge get">GET</span></td><td><code>/api/me</code></td><td><span data-i18n="api.authMeA">Username, plus</span> <code>auth</code> <span data-i18n="api.authMeB">naming the credential that authenticated the call</span> <code>{type, name, scopes}</code> <span data-i18n="api.authMeC">— use it to tell your tokens apart</span></td></tr>
+<tr><td><span class="badge get">GET</span></td><td><code>/api/me</code></td><td><span data-i18n="api.authMeA">Username, plus</span> <code>auth</code> <span data-i18n="api.authMeB">naming the credential that authenticated the call</span> <code>{type, name, scopes}</code> <span data-i18n="api.authMeC">— use it to tell your tokens apart</span> · <span data-i18n="api.authMeRBAC">also reports the signed-in account's</span> <code>role</code> <span data-i18n="api.authMeRBAC2">and</span> <code>is_active</code> <span data-i18n="api.authMeRBAC3">(role-based access control)</span></td></tr>
 <tr><td><span class="badge post">POST</span></td><td><code>/api/change-password</code></td><td><span data-i18n="api.authPw">Strong-password enforced, kills other sessions</span> <span data-i18n="api.authPwTokens">(and revokes every API token — bots must re-auth with a new token)</span></td></tr>
+<tr><td><span class="badge get">GET</span> <span class="badge post">POST</span></td><td><code>/api/admins</code></td><td>Owner only (RBAC). <code>GET</code> lists every admin account: <code>id, username, role, is_active, created_at, last_login_at, last_login_ip</code>. <code>POST</code> creates one with <code>{username, password, role}</code>; role must be one of <code>owner / admin / reseller / support / viewer</code> and the password follows the strong-password rule. Passwords are never echoed or logged.</td></tr>
+<tr><td><span class="badge patch">PATCH</span> <span class="badge post">POST</span></td><td><code>/api/admins/{admin_id}</code> · <code>/api/admins/{admin_id}/set-password</code></td><td>Owner only. <code>PATCH</code> takes <code>role</code> and/or <code>is_active</code>; disabling or re-roleing an admin immediately revokes all of its sessions (and a disabled admin's API tokens authenticate nobody). <code>set-password</code> takes <code>{new_password}</code> and revokes the target's sessions and tokens. The last active <code>owner</code> can never be demoted or disabled (409); admin accounts cannot be deleted, only disabled, so audit history stays attributable.</td></tr>
+<tr><td><span class="badge get">GET</span></td><td><code>/api/my/stats</code></td><td>Reseller scope: the same buckets as <code>/api/stats</code>, but every number is computed over the rows the signed-in reseller owns, plus its allocation state (<code>max_users</code>, <code>max_total_volume_gb</code>, <code>remaining_users</code>, <code>remaining_volume_gb</code>; <code>null</code> = unlimited). Global <code>/api/stats</code> stays owner/admin/support.</td></tr>
+<tr><td><span class="badge post">POST</span></td><td><code>/api/users/bulk</code></td><td>Bulk operations (TASK 001-E) over an EXPLICIT id list: <code>{op, user_ids}</code> plus the op's payload — <code>enable</code>, <code>disable</code>, <code>extend_days</code>, <code>add_volume_gb</code>, <code>set_group</code>, <code>clear_group</code>, <code>set_device_limit</code>. Duplicate ids are deduplicated (a repeated id cannot double-apply a delta). Every write happens in ONE transaction; the response reports <code>requested/ok/skipped</code> plus a per-user <code>results</code> array (<code>ok</code>, <code>not_found</code>, <code>failed</code>) — nothing is applied silently. Every call writes one <code>BULK_OP</code> audit row. Resellers are denied (they use the per-user endpoints, which are ownership-scoped).</td></tr>
+<tr><td><span class="badge get">GET</span> <span class="badge post">POST</span></td><td><code>/api/groups</code></td><td>User groups (TASK 001-D). <code>GET</code> lists every group with per-group counters (<code>total_users/active_users/expired_users/volume_gb/used_gb</code>); the group records are global metadata, but a reseller's counters only aggregate the customers that reseller owns (<code>owner_admin_id</code>), while owner/admin keep the global totals. <code>POST</code> creates one with <code>{name}</code> plus optional note, <code>default_protocols</code>, <code>allowed_protocols</code>, <code>default_volume_gb</code>, <code>default_days</code>, <code>default_device_limit</code>, <code>allowed_node_ids</code> and a default periodic quota (<code>quota_period</code> = daily/weekly/monthly plus <code>quota_period_volume_gb</code>; <code>custom</code> is per-user only because it needs days) — all DEFAULTS for future create-in-group requests, never retroactive edits.</td></tr>
+<tr><td><span class="badge patch">PATCH</span> <span class="badge del">DELETE</span></td><td><code>/api/groups/{group_id}</code></td><td><code>PATCH</code> edits name/note/defaults (absent = unchanged; a 422 when nothing changed). <code>DELETE</code> is a SAFE delete: the customers in the group are NOT deleted — their <code>group_id</code> is nulled and the count comes back as <code>ungrouped_users</code>. Manage = owner/admin; a reseller can list groups and create customers into one but cannot create/edit/delete groups.</td></tr>
+<tr><td><span class="badge patch">PATCH</span></td><td><code>/api/users/{id}</code> · <code>group_id</code> / <code>clear_group</code></td><td>Assign or unassign a customer. <code>POST /api/users</code> also accepts <code>group_id</code>: the group's defaults fill any plan field the body omits, and its <code>allowed_protocols</code> constrain the request (422 otherwise) — and the same policy binds on every later move: <code>PATCH</code> with a new <code>group_id</code> and bulk <code>set_group</code> reject (422 / per-row <code>failed</code>) when the customer's current protocols are not allowed by the destination group. <code>GET /api/users</code> takes <code>group_id=N</code> (or <code>group_id=0</code> for ungrouped) as a filter.</td></tr>
+<tr><td><span class="badge patch">PATCH</span></td><td><code>/api/users/{id}</code> · <code>set_quota_period</code></td><td>Periodic quota (TASK 001-F). <code>set_quota_period</code> = <code>daily | weekly | monthly | custom | none</code>, with <code>set_quota_period_volume_gb</code> (and <code>set_quota_period_days</code> for <code>custom</code>). The cycle anchors NOW; when the boundary passes, the next subscription fetch rolls the cycle in one atomic write: <code>used_gb</code> moves into the lifetime accumulator <code>total_used_gb</code> (history is never destroyed) and <code>used_gb</code> restarts at 0. The periodic cap is an independent second gate on <code>/sub</code> (same fail-closed 404). <code>POST /api/users</code> accepts <code>quota_period</code>/<code>quota_period_days</code>/<code>quota_period_volume_gb</code>; a group's default periodic quota fills the create-time blanks. Manual resets and PATCHes update <code>total_used_gb</code> too, so lifetime usage survives everything except account deletion.</td></tr>
 <tr><td><span class="badge get">GET</span></td><td><code>/api/api-tokens</code></td><td><span data-i18n="api.tokList"></span></td></tr>
 <tr><td><span class="badge post">POST</span></td><td><code>/api/api-tokens</code></td><td><span data-i18n="api.tokCreate"></span></td></tr>
 <tr><td><span class="badge del">DELETE</span></td><td><code>/api/api-tokens/{token_id}</code></td><td><span data-i18n="api.tokDel"></span></td></tr>
@@ -242,6 +261,14 @@ curl -X PATCH -b jar.txt -H 'Content-Type: application/json' \
   "last_fetch_at": null,
   "last_fetch_ip": null,
   "note": "",
+  "owner_admin_id": null,
+  "group_id": null,
+  "total_used_gb": 0.0,
+  "quota_period": "",
+  "quota_period_days": null,
+  "quota_reset_anchor": null,
+  "quota_last_reset": null,
+  "quota_period_volume_gb": null,
   "pending_start": false,
   "protocols": [
     "vless"
@@ -263,6 +290,14 @@ curl -X PATCH -b jar.txt -H 'Content-Type: application/json' \
       "last_fetch_at": null,
       "last_fetch_ip": null,
       "note": "",
+      "owner_admin_id": null,
+      "group_id": null,
+      "total_used_gb": 0.0,
+      "quota_period": "",
+      "quota_period_days": null,
+      "quota_reset_anchor": null,
+      "quota_last_reset": null,
+      "quota_period_volume_gb": null,
       "pending_start": false,
       "protocols": [
         "vless"
@@ -286,7 +321,7 @@ curl -X PATCH -b jar.txt -H 'Content-Type: application/json' \
   "name": "…",
   "prefix": "zfp_a1b2c3d4",
   "scopes": "full",
-  "token_once": "zfp_9c4e1f7a2b6d8350e1c4a7b9d2f6c83e5a1b4d7092c8f6e3a5b1d0c7e9f4a2b"
+  "token_once": "zfp_0000000000000000000000000000000000000000000000000000000000000000"
 }</code></pre></td><td><span data-i18n="api.respToken"><code>token_once</code> is the ONLY place the secret ever appears, and reading the token again returns <code>prefix</code> in its place. A bot that creates a token and discards that field has to make a new one. <code>scopes</code> is a single string, not an array.</span></td></tr>
 <tr><td><span class="badge get">GET</span> <code>/api/users/{id}/config</code></td><td><pre data-resp-route="GET /api/users/{id}/config"><code>vless://dbf9a1c4-2e77-4b3a-9f10-6c58e2d47b31@node1.example.com:443?type=ws&amp;security=tls&amp;sni=node1.example.com&amp;path=%2Fws&amp;mode=gun#buyer1
 vless://dbf9a1c4-2e77-4b3a-9f10-6c58e2d47b31@node1.example.com:443?type=grpc&amp;security=reality&amp;sni=www.bing.com&amp;pbk=xR4k2mQ9&amp;sid=6f2a&amp;mode=multi#buyer1</code></pre></td><td><span data-i18n="api.respConfig">This one is <strong>not</strong> JSON. The panel answers <code>text/plain</code> with the subscription document itself &mdash; one connection URI per line, per configured protocol. Hand the bytes to the customer unchanged; parsing them is your problem and the format is the protocol's, not the panel's.</span></td></tr>
@@ -299,6 +334,14 @@ vless://dbf9a1c4-2e77-4b3a-9f10-6c58e2d47b31@node1.example.com:443?type=grpc&amp
   "last_fetch_at": null,
   "last_fetch_ip": null,
   "note": "",
+  "owner_admin_id": null,
+  "group_id": null,
+  "total_used_gb": 0.0,
+  "quota_period": "",
+  "quota_period_days": null,
+  "quota_reset_anchor": null,
+  "quota_last_reset": null,
+  "quota_period_volume_gb": null,
   "pending_start": false,
   "protocols": [
     "vless"
@@ -338,8 +381,8 @@ curl -X POST -H 'Authorization: Bearer zfp_…' \
 </main>
 </div>
 <footer>Zefira · <span data-i18n="docs.footMit">MIT License</span> · <a href="https://github.com/mrlurix/zefira-panel">github.com/mrlurix/zefira-panel</a></footer>
-<script src="assets/i18n.js?v=105"></script>
-<script src="assets/docs.js?v=105"></script>
-<script src="assets/support-ai.js?v=105"></script>
+<script src="assets/i18n.js?v=108"></script>
+<script src="assets/docs.js?v=108"></script>
+<script src="assets/support-ai.js?v=108"></script>
 </body>
 </html>

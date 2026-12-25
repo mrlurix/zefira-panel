@@ -31,6 +31,7 @@ import time
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
+import test_isolation  # noqa: E402
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ok = []
@@ -51,7 +52,8 @@ WORK = tempfile.mkdtemp(prefix="zefira_keycheck_")
 APP = os.path.join(WORK, "app")
 os.makedirs(APP, exist_ok=True)
 for name in ("main.py", "config.py", "database.py", "security.py",
-             "protocols.py", "schemas.py", "VERSION", "templates", "static"):
+             "rbac.py", "protocols.py", "schemas.py", "VERSION",
+             "templates", "static"):
     src = os.path.join(ROOT, name)
     dst = os.path.join(APP, name)
     if os.path.isdir(src):
@@ -102,6 +104,16 @@ def run_panel(timeout=25):
 KEY = os.path.join(APP, "instance", "secret.key")
 DB = os.path.join(APP, "instance", "zefira.db")
 key_backup = io.open(KEY, "rb").read() if os.path.exists(KEY) else None
+
+# Safety: guard the two paths we are about to delete before touching them.
+# Both must resolve into the disposable APP workspace, never into the real
+# instance/ or the repository.  Placed AFTER KEY/DB are defined so the
+# names exist; placed BEFORE the first os.remove.
+try:
+    test_isolation.check_writable_path(KEY, "key file")
+    test_isolation.check_writable_path(DB, "database file")
+except test_isolation.RealInstanceAccessError as exc:
+    raise SystemExit("[REFUSED] %s" % exc)
 
 # ---- 1. the normal case: the key is there, the panel starts ---------------
 started, out = run_panel()

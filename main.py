@@ -34,15 +34,17 @@ from jinja2 import Environment as _JinjaEnv
 from jinja2 import FileSystemLoader as _JinjaLoader
 from jinja2 import select_autoescape as _autoescape
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select, text as sqltext, update
+from sqlalchemy import case, func, or_, select, text as sqltext, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.orm.exc import StaleDataError
 
 import protocols
+import rbac
 from config import BASE_DIR, SESSION_TTL
 from database import (
     Admin,
     ApiToken,
+    UserGroup,
     AuditLog,
     BlockedSite,
     Database,
@@ -64,10 +66,16 @@ from schemas import (
     AiChatIn,
     AiSettingsIn,
     AI_PROVIDERS,
+    AdminCreateIn,
+    AdminPatchIn,
+    AdminSetPasswordIn,
     ApiTokenCreateIn,
     ApiTokenSelfTestIn,
     AppearanceIn,
     BackupIn,
+    GroupCreateIn,
+    GroupPatchIn,
+    BulkUsersIn,
     BlockedSiteIn,
     BlockToggleIn,
     ChangePasswordIn,
@@ -345,6 +353,12 @@ reset_limiter = SlidingWindowLimiter(max_events=30, window_seconds=300)
 # Serialize restores: two concurrent full-wipes interleave badly, and a
 # second restore right after the first is never legitimate operator flow.
 restore_lock = threading.Lock()
+# Backup document format version. Bump it whenever the exporter starts
+# writing a field that an older restore cannot faithfully apply. A restore
+# accepts anything UP TO this number (older files stay restorable) and
+# refuses anything ABOVE it: an old panel silently dropping a newer file's
+# fields is exactly the data loss this versioning exists to prevent.
+BACKUP_FORMAT_VERSION = 10
 # Serialize same-user mutations (patch/delete/reset/AI-topup): without this,
 # two simultaneous read-modify-writes (e.g. two +10GB top-ups) both compute
 # from the same stale row and one update is silently lost. Fixed stripe pool
@@ -1350,8 +1364,10 @@ def load_blocked_for_clash() -> list:
         with db.s() as s:
             rows = s.scalars(select(BlockedSite).where(BlockedSite.enabled == True)).all()  # noqa: E712
             blocked.extend([r.domain for r in rows])
-    except Exception:
-        pass
+    except Exception as exc:
+        # Keep serving (the preset still applies), but never lose the
+        # operator's blocklist silently: a config built without it looks fine.
+        log.warning("blocked-site list unavailable: %s", exc)
     return list(dict.fromkeys(blocked))
 
 
@@ -1527,7 +1543,8 @@ async def lifespan(_: FastAPI):
                 # back to a random one (same policy as the installer).
                 log.warning("ZEFIRA_ADMIN_PASSWORD too weak, using a random one")
                 password = secrets.token_urlsafe(14)
-            s.add(Admin(username=username, password_hash=hash_password(password)))
+            s.add(Admin(username=username, password_hash=hash_password(password),
+                        role="owner"))
             won_insert = True
             try:
                 s.commit()
@@ -1660,6 +1677,17 @@ async def lifespan(_: FastAPI):
         # Panel shutdown must not orphan the seller bot subprocess: the next
         # start would refuse (duplicate polling = Telegram getUpdates fight).
         _tg_bot_shutdown()
+        # Release the notification pool explicitly. Without this the queued
+        # Telegram sends only drain at interpreter exit (the atexit join),
+        # which happens AFTER the port is released and can look like a hang.
+        # wait=False: an in-flight send (6s HTTP timeout) finishes on its own
+        # thread; cancel_futures=True drops sends that were queued but never
+        # started - a shutdown in progress should not start new work.
+        global _notify_pool
+        _pool = _notify_pool
+        if _pool is not None:
+            _pool.shutdown(wait=False, cancel_futures=True)
+            _notify_pool = None
 
 
 def _srvnode_monitor_loop() -> None:
@@ -2315,8 +2343,7 @@ async def require_admin(request: Request) -> Admin:
                 with db.s() as s:
                     admin = s.get(Admin, admin_pk)
                     if admin and payload.get("ver") == admin.token_version:
-                        request.state.admin_id = admin.id
-                        return admin
+                        return _authorize(admin, request)
         # Invalid/expired cookie: fall through to bearer instead of 401 —
         # bots in cookie-carrying contexts must not die on a stale cookie.
     auth = request.headers.get("authorization", "")
@@ -2356,8 +2383,49 @@ async def require_admin(request: Request) -> Admin:
                         request.state.token_id = tok[0]
                         request.state.token_name = tok[1]
                         request.state.token_scopes = tok[3]
-                        return admin
+                        return _authorize(admin, request)
     raise HTTPException(status_code=401, detail="Session expired")
+
+
+# A denied request is audited (PERMISSION_DENIED, TASK 001-B) — but the gate
+# runs on EVERY request, so an unthrottled audit row per denial lets a client
+# in a retry loop flood the log (the same amplifier the lockout-notify limiter
+# exists for). 30 rows per (admin, path) per window is plenty for debugging a
+# mis-scoped integration and worthless for flooding.
+_denied_audit_limiter = SlidingWindowLimiter(max_events=30, window_seconds=900)
+
+
+def _authorize(admin: Admin, request: Request) -> Admin:
+    """Backend authorization, the second half of authentication.
+
+    Called on BOTH credential paths (session cookie and bearer token) with the
+    already-identified admin. Two checks, in this order:
+      1. A disabled admin is nobody: every live session AND every API token
+         owned by it stops working immediately (the row is not deleted, so
+         history and any future re-enable are intact).
+      2. The role's capability must cover (method, path). See rbac.py: the
+         matrix is data there, deny-by-default, and "owner" alone passes an
+         endpoint the matrix does not list.
+    """
+    if not admin.is_active:
+        raise HTTPException(status_code=401, detail="Session expired")
+    role = admin.role if rbac.role_exists(admin.role) else ""
+    request.state.admin_id = admin.id
+    request.state.admin_role = role
+    if not rbac.role_allows(role, request.method, request.url.path):
+        cap = rbac.resolve_cap(request.method, request.url.path) or "(unmapped endpoint)"
+        key = f"deny|{admin.id}|{request.method}|{request.url.path}"
+        if _denied_audit_limiter.hit(key):
+            with db.s() as s:
+                audit(s, "PERMISSION_DENIED",
+                      f"{admin.username} role={role or 'invalid'} "
+                      f"{request.method} {request.url.path} missing={cap}",
+                      client_ip(request), ok=False)
+                _commit(s)
+        log.warning("Permission denied user=%s role=%s %s %s",
+                    admin.username, role, request.method, request.url.path)
+        raise HTTPException(status_code=403, detail="Insufficient permissions for this action")
+    return admin
 
 
 def set_session_cookie(response: Response, request: Request, admin_id: int, version: int) -> None:
@@ -2461,9 +2529,21 @@ def api_login(data: LoginIn, request: Request, response: Response):
             s.commit()
             log.warning("Failed login ip=%s user=%s", ip, admin.username)
             raise HTTPException(status_code=401, detail=fail_msg)
+        # Disabled admins keep their row but cannot authenticate. The message
+        # stays generic (same 401 as a wrong password) so this response cannot
+        # confirm a guessed username; the audit row says why.
+        if not admin.is_active:
+            audit(s, "LOGIN_FAIL", f"user={admin.username} (disabled)", ip, ok=False)
+            s.commit()
+            log.warning("Disabled-admin login refused user=%s ip=%s", admin.username, ip)
+            raise HTTPException(status_code=401, detail=fail_msg)
         login_limiter.reset(key)
         login_user_limiter.reset(ukey)
         login_ip_limiter.reset(ipkey)
+        # TASK 001-B: per-admin last-login attribution, in the same commit as
+        # the LOGIN_OK audit row so neither can exist without the other.
+        admin.last_login_at = utcnow()
+        admin.last_login_ip = ip[:64]
         set_session_cookie(response, request, admin.id, admin.token_version)
         audit(s, "LOGIN_OK", f"user={admin.username}", ip)
         s.commit()
@@ -2525,6 +2605,10 @@ def api_me(request: Request, admin: Admin = Depends(require_admin)):
         "username": admin.username,
         "created_at": admin.created_at.isoformat(timespec="seconds") + "Z",
         "auth": auth,
+        # TASK 001-B: the role drives what the UI may show (owner-only admin
+        # management). Backend authorization never trusts this field.
+        "role": admin.role if rbac.role_exists(admin.role) else "",
+        "is_active": bool(admin.is_active),
     }
 
 
@@ -2566,6 +2650,192 @@ def api_change_password(
     set_session_cookie(response, request, admin.id, version)
     log.info("Password changed user=%s ip=%s", admin.username, client_ip(request))
     return {"ok": True, "api_tokens_revoked": revoked or 0}
+
+
+# ---- TASK 001-B: multi-admin management -----------------------------------
+# Owner-only surface (CAP_ADMINS_MANAGE is owner-only in rbac._ROLE_SETS), and
+# require_admin has already authenticated + authorized the caller before any
+# of these runs. Defense in depth: the endpoints re-check the role rather than
+# trusting the dependency wiring to stay correct forever.
+#
+# Deletion is deliberately absent: disabling covers "remove this person's
+# access" while keeping the audit trail resolvable (actor names in audit
+# details stay meaningful), and a deleted admin row would silently orphan its
+# API tokens and any ownership links added later.
+
+admins_mgmt_limiter = SlidingWindowLimiter(max_events=60, window_seconds=900)
+
+
+def _ensure_owner(admin: Admin) -> None:
+    if (admin.role or "") != "owner":
+        raise HTTPException(status_code=403, detail="Owner role required")
+
+
+def _admin_public(a: Admin) -> dict:
+    return {
+        "id": a.id,
+        "username": safe_text(a.username),
+        "role": safe_text(a.role or "owner"),
+        "is_active": bool(a.is_active),
+        "max_users": a.max_users,
+        "max_total_volume_gb": a.max_total_volume_gb,
+        "created_at": (
+            a.created_at.isoformat(timespec="seconds") + "Z" if a.created_at else None
+        ),
+        "last_login_at": (
+            a.last_login_at.isoformat(timespec="seconds") + "Z" if a.last_login_at else None
+        ),
+        "last_login_ip": safe_text(a.last_login_ip) or None,
+    }
+
+
+def _active_owner_count(s) -> int:
+    return s.scalar(
+        select(func.count()).select_from(Admin)
+        .where(Admin.role == "owner", Admin.is_active.is_(True))
+    ) or 0
+
+
+def _last_owner_guard(s, target: Admin, *, demoting: bool, disabling: bool) -> None:
+    """Refuse any change that could leave the panel with zero usable owners.
+
+    Measured shape of the failure without this: the only owner disables
+    themselves (or is demoted), every sensitive endpoint then answers 403 for
+    EVERY admin, and the only recovery is hand-editing the database - while
+    the panel looked healthy to the remaining admins.
+    """
+    if target.role != "owner" or not target.is_active:
+        return
+    if (demoting or disabling) and _active_owner_count(s) <= 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot demote or disable the last active owner account",
+        )
+
+
+@app.get("/api/admins")
+def api_admins_list(request: Request, admin: Admin = Depends(require_admin)):
+    _ensure_owner(admin)
+    with db.s() as s:
+        rows = s.scalars(select(Admin).order_by(Admin.id)).all()
+        out = [_admin_public(a) for a in rows]
+        # Read-path audit: same pattern as USERS_LIST — without an explicit
+        # commit the row dies with the session and the event never appears.
+        audit(s, "ADMINS_LIST",
+              f"{len(out)} row(s) by {actor(admin, request)}", client_ip(request))
+        _commit(s)
+    return out
+
+
+@app.post("/api/admins")
+def api_admins_create(data: AdminCreateIn, request: Request,
+                      admin: Admin = Depends(require_admin)):
+    _ensure_owner(admin)
+    if not admins_mgmt_limiter.hit(f"adm|{admin.id}"):
+        raise HTTPException(status_code=429, detail="Too many admin operations, wait a while")
+    with db.s() as s:
+        exists = s.scalar(select(Admin.id).where(Admin.username == data.username))
+        if exists:
+            raise HTTPException(status_code=409, detail="This username is already taken")
+        row = Admin(
+            username=data.username.lower(),
+            password_hash=hash_password(data.password),
+            role=data.role,
+            is_active=True,
+            max_users=data.max_users if data.role == "reseller" else None,
+            max_total_volume_gb=(
+                data.max_total_volume_gb if data.role == "reseller" else None
+            ),
+        )
+        s.add(row)
+        # Password hash is written but NEVER echoed, audited or logged.
+        audit(s, "ADMIN_CREATE",
+              f"{row.username} role={data.role} by {actor(admin, request)}",
+              client_ip(request))
+        out = _admin_public(row)
+        try:
+            _commit(s)
+        except IntegrityError:
+            raise HTTPException(status_code=409, detail="This username is already taken")
+    # out carries the detached row's values; the ORM object itself is expired
+    # after the commit and must not be touched outside the session.
+    notify_async("\u2713 Zefira: admin account <b>{}</b> created (role: {}) by {}",
+                 out["username"], data.role, admin.username)
+    return out
+
+
+@app.patch("/api/admins/{admin_id}")
+def api_admins_patch(admin_id: int, data: AdminPatchIn, request: Request,
+                     admin: Admin = Depends(require_admin)):
+    _ensure_owner(admin)
+    if not admins_mgmt_limiter.hit(f"adm|{admin.id}"):
+        raise HTTPException(status_code=429, detail="Too many admin operations, wait a while")
+    with db.s() as s:
+        target = s.get(Admin, _oid(admin_id))
+        if target is None:
+            raise HTTPException(status_code=404, detail="Admin not found")
+        changes: list[str] = []
+        demote = data.role is not None and data.role != target.role
+        disable = data.is_active is False and target.is_active
+        _last_owner_guard(s, target, demoting=demote, disabling=disable)
+        if demote:
+            old = target.role
+            target.role = data.role
+            changes.append(f"role {old}->{data.role}")
+            # A role change takes effect NOW: live sessions carry only the id
+            # and the session version, so bumping invalidates them all and the
+            # next login issues a session for the NEW role.
+            target.token_version += 1
+        elif data.role is not None and data.role == target.role:
+            changes.append("role=same")
+        if data.is_active is not None and data.is_active != bool(target.is_active):
+            target.is_active = data.is_active
+            changes.append("enabled" if data.is_active else "disabled")
+            # Disable (and defensively enable) revokes every live session.
+            target.token_version += 1
+        # TASK 001-C: allocation limits. Owner-only field, NULL = unlimited;
+        # limits only have meaning for a reseller row.
+        if data.max_users is not None and data.max_users != target.max_users:
+            target.max_users = data.max_users
+            changes.append(f"max_users={data.max_users}")
+        if (data.max_total_volume_gb is not None
+                and data.max_total_volume_gb != target.max_total_volume_gb):
+            target.max_total_volume_gb = data.max_total_volume_gb
+            changes.append(f"max_total_volume_gb={data.max_total_volume_gb:g}")
+        if not changes:
+            raise HTTPException(status_code=422, detail="No change requested")
+        event = "ADMIN_DISABLE" if "disabled" in changes else (
+            "ADMIN_ENABLE" if "enabled" in changes else
+            "ADMIN_ROLE" if demote else "ADMIN_PATCH")
+        audit(s, event,
+              f"{target.username} ({', '.join(changes)}) by {actor(admin, request)}",
+              client_ip(request))
+        out = _admin_public(target)
+        _commit(s, missing="Admin not found")
+    return out
+
+
+@app.post("/api/admins/{admin_id}/set-password")
+def api_admins_set_password(admin_id: int, data: AdminSetPasswordIn, request: Request,
+                            admin: Admin = Depends(require_admin)):
+    _ensure_owner(admin)
+    if not admins_mgmt_limiter.hit(f"adm|{admin.id}"):
+        raise HTTPException(status_code=429, detail="Too many admin operations, wait a while")
+    with db.s() as s:
+        target = s.get(Admin, _oid(admin_id))
+        if target is None:
+            raise HTTPException(status_code=404, detail="Admin not found")
+        target.password_hash = hash_password(data.new_password)
+        target.token_version += 1
+        revoked = s.execute(
+            sqltext("DELETE FROM api_tokens WHERE admin_id = :aid"), {"aid": target.id}
+        ).rowcount
+        audit(s, "ADMIN_PW_RESET",
+              f"{target.username} tokens_revoked={revoked} by {actor(admin, request)}",
+              client_ip(request))
+        _commit(s, missing="Admin not found")
+        self_flag = target.id == admin.id
+    return {"ok": True, "self": self_flag}
 
 
 @app.get("/api/audit")
@@ -3012,6 +3282,206 @@ def api_templates_list(admin: Admin = Depends(require_admin)):
     with db.s() as s:
         rows = s.scalars(select(UserTemplate).order_by(UserTemplate.name)).all()
         return [t.to_dict() for t in rows]
+
+
+# ---- TASK 001-D: user groups ----------------------------------------------
+# Policies are DEFAULTS, never edits: touching a group does not rewrite the
+# customers already in it, and deleting one NULLS their membership instead of
+# deleting them. Counts ride along in the list response via ONE aggregate
+# query (no N+1 over groups).
+
+def _group_row_counts(s, scope=None) -> dict[int, dict]:
+    """{group_id: {total, active, expired, volume_gb, used_gb}} in ONE query.
+
+    `scope` is an optional SQLAlchemy WHERE fragment. A reseller's caller
+    passes _reseller_scope(admin), so every counter is computed only from
+    rows that reseller owns; None keeps the global owner/admin view. The
+    per-counter meanings are unchanged:
+      total   - every user in the group, whatever its state
+      active  - enabled, not pending-start, expiry in the future
+      expired - enabled, not pending-start, expiry NULL or in the past
+      volume_gb / used_gb - sums over the same rows as total
+    The aggregation runs in SQL (GROUP BY), so cost does not grow with the
+    number of groups and there is no N+1.
+    """
+    now = utcnow()
+    gid = VpnUser.group_id
+    # Same pending-start test as VpnUser.is_pending_start(): the flag plus the
+    # far-future sentinel expiry (year >= PENDING_YEAR is exactly the cutoff).
+    not_pending = or_(
+        VpnUser.start_on_first_use.isnot(True),
+        VpnUser.expires_at.is_(None),
+        VpnUser.expires_at < datetime(PENDING_YEAR, 1, 1),
+    )
+    active = (VpnUser.is_active.is_(True) & not_pending
+              & (VpnUser.expires_at > now))
+    expired = (VpnUser.is_active.is_(True) & not_pending
+               & or_(VpnUser.expires_at.is_(None), VpnUser.expires_at <= now))
+    stmt = (
+        select(
+            gid.label("gid"),
+            func.count().label("total"),
+            func.sum(case((active, 1), else_=0)).label("active"),
+            func.sum(case((expired, 1), else_=0)).label("expired"),
+            func.sum(func.coalesce(VpnUser.volume_gb, 0.0)).label("volume_gb"),
+            func.sum(func.coalesce(VpnUser.used_gb, 0.0)).label("used_gb"),
+        )
+        .where(gid.isnot(None))
+        .group_by(gid)
+    )
+    if scope is not None:
+        stmt = stmt.where(scope)
+    out: dict[int, dict] = {}
+    for row in s.execute(stmt).all():
+        out[row.gid] = {
+            "total": int(row.total or 0),
+            "active": int(row.active or 0),
+            "expired": int(row.expired or 0),
+            "volume_gb": float(row.volume_gb or 0.0),
+            "used_gb": float(row.used_gb or 0.0),
+        }
+    return out
+
+
+@app.get("/api/groups")
+def api_groups_list(admin: Admin = Depends(require_admin)):
+    with db.s() as s:
+        rows = s.scalars(select(UserGroup).order_by(UserGroup.name)).all()
+        # F-03: group records stay global metadata, but a reseller's counters
+        # only ever aggregate the customers that reseller owns. Owner/admin
+        # keep the global view (scope is None for them).
+        counts = _group_row_counts(s, _reseller_scope(admin))
+        out = []
+        for g in rows:
+            d = g.to_dict()
+            c = counts.get(g.id, {})
+            d["total_users"] = c.get("total", 0)
+            d["active_users"] = c.get("active", 0)
+            d["expired_users"] = c.get("expired", 0)
+            d["volume_gb"] = round(c.get("volume_gb", 0.0), 4)
+            d["used_gb"] = round(c.get("used_gb", 0.0), 4)
+            out.append(d)
+        return out
+
+
+def _group_fields(data: GroupCreateIn) -> dict:
+    return {
+        "note": data.note or "",
+        "default_protocols": ",".join(dict.fromkeys(data.default_protocols or [])),
+        "allowed_protocols": ",".join(dict.fromkeys(data.allowed_protocols or [])),
+        "default_volume_gb": data.default_volume_gb,
+        "default_days": data.default_days,
+        "default_device_limit": data.default_device_limit,
+        "allowed_node_ids": ",".join(str(i) for i in dict.fromkeys(data.allowed_node_ids or [])),
+        # TASK 001-F: group default periodic quota ("" = off).
+        "quota_period": (data.quota_period or "") if hasattr(data, "quota_period") else "",
+        "quota_period_volume_gb": (
+            data.quota_period_volume_gb if hasattr(data, "quota_period") else None
+        ),
+    }
+
+
+def _validate_group_quota(period, volume) -> None:
+    """A group default is a TEMPLATE: it must be complete. "custom" is
+    per-user only (it needs days, which a group does not carry)."""
+    if period == "custom":
+        raise HTTPException(
+            status_code=422,
+            detail="custom quota period requires per-user days; set it on the user")
+    if period and volume is None:
+        raise HTTPException(
+            status_code=422,
+            detail="quota_period requires quota_period_volume_gb")
+
+
+@app.post("/api/groups")
+def api_groups_create(data: GroupCreateIn, request: Request,
+                      admin: Admin = Depends(require_admin)):
+    if not data.name:
+        raise HTTPException(status_code=422, detail="Group name is required")
+    _validate_group_quota(data.quota_period, data.quota_period_volume_gb)
+    with db.s() as s:
+        exists = s.scalar(select(UserGroup.id).where(UserGroup.name == data.name))
+        if exists:
+            raise HTTPException(status_code=409, detail="This group name is already taken")
+        row = UserGroup(name=data.name, **_group_fields(data))
+        s.add(row)
+        audit(s, "GROUP_CREATE", f"{data.name} by {actor(admin, request)}", client_ip(request))
+        out = row.to_dict()
+        try:
+            _commit(s)
+        except IntegrityError:
+            raise HTTPException(status_code=409, detail="This group name is already taken")
+    return out
+
+
+@app.patch("/api/groups/{group_id}")
+def api_groups_patch(group_id: int, data: GroupPatchIn, request: Request,
+                     admin: Admin = Depends(require_admin)):
+    with db.s() as s:
+        g = s.get(UserGroup, _oid(group_id))
+        if g is None:
+            raise HTTPException(status_code=404, detail="Group not found")
+        changes = []
+        if data.name is not None and data.name != g.name:
+            dup = s.scalar(select(UserGroup.id).where(UserGroup.name == data.name))
+            if dup:
+                raise HTTPException(status_code=409, detail="This group name is already taken")
+            changes.append(f"name {g.name}->{data.name}")
+            g.name = data.name
+        # TASK 001-D: note is OPTIONAL with a "" default — without the
+        # fields_set guard, a PATCH {} (a plain no-op probe) would silently
+        # RESET the note to empty. Measured: exactly that, on the first run.
+        if "note" in (data.model_fields_set or set()) and data.note != g.note:
+            g.note = data.note
+            changes.append("note")
+        fields = _group_fields(data)
+        fs = data.model_fields_set or set()
+        if "quota_period" in fs or "quota_period_volume_gb" in fs:
+            _validate_group_quota(
+                fields["quota_period"] if "quota_period" in fs else (g.quota_period or ""),
+                fields["quota_period_volume_gb"] if "quota_period_volume_gb" in fs
+                else g.quota_period_volume_gb)
+        for k in ("default_protocols", "allowed_protocols", "default_volume_gb",
+                  "default_days", "default_device_limit", "allowed_node_ids",
+                  "quota_period", "quota_period_volume_gb"):
+            if k in fs:
+                new = fields[k]
+                if new != getattr(g, k):
+                    setattr(g, k, new)
+                    changes.append(k)
+        # Policies are defaults: changing them here must not touch the
+        # customers already in the group. Nothing below iterates VpnUser.
+        if not changes:
+            raise HTTPException(status_code=422, detail="No change requested")
+        audit(s, "GROUP_PATCH",
+              f"{g.name} ({', '.join(changes)}) by {actor(admin, request)}",
+              client_ip(request))
+        out = g.to_dict()
+        _commit(s, missing="Group not found")
+    return out
+
+
+@app.delete("/api/groups/{group_id}")
+def api_groups_delete(group_id: int, request: Request,
+                      admin: Admin = Depends(require_admin)):
+    with db.s() as s:
+        g = s.get(UserGroup, _oid(group_id))
+        if g is None:
+            raise HTTPException(status_code=404, detail="Group not found")
+        name = g.name
+        # Safe delete: NULL the membership, never delete the customers.
+        moved = s.execute(
+            update(VpnUser).where(VpnUser.group_id == g.id)
+            .values(group_id=None)
+        ).rowcount
+        s.delete(g)
+        audit(s, "GROUP_DELETE",
+              f"{name} ({moved} customer(s) ungrouped, none deleted) by {actor(admin, request)}",
+              client_ip(request))
+        _commit(s, missing="Group not found")
+    log.info("Group deleted %s (%d ungrouped) by %s", name, moved, admin.username)
+    return {"ok": True, "ungrouped_users": moved}
 
 
 @app.post("/api/templates")
@@ -4221,6 +4691,15 @@ async def api_mcp(request: Request):
         admin = s.get(Admin, admin_id)
     if admin is None:
         raise HTTPException(status_code=401, detail="Session expired")
+    # TASK 001-B: the token's OWNER must also be an active admin whose role
+    # may use MCP at all. A token minted before its admin was disabled (or
+    # before the role system existed) authenticates nobody here, exactly as
+    # on every other route. CAP_MCP_USE covers owner+admin.
+    if not admin.is_active or not rbac.role_allows(
+            admin.role if rbac.role_exists(admin.role) else "",
+            "POST", "/api/mcp"):
+        raise HTTPException(status_code=403,
+                            detail="This admin's role cannot use MCP")
 
     # Least privilege, and it fails closed. This was the one route in the panel
     # that skipped it: _mcp_identity returned the token's scopes and nothing
@@ -5642,6 +6121,14 @@ def api_backup(data: BackupIn, request: Request, admin: Admin = Depends(require_
              "note": safe_text(n.note), "enabled": bool(n.enabled)}
             for n in s.scalars(select(ServerNode)).all()
         ]
+        # TASK 001-D: groups carry plan defaults, protocol policies and the
+        # periodic-quota template, and every user's group_id points into this
+        # table. `snode_names` turns the id-only allowed_node_ids into portable
+        # node names (ids are local to this database).
+        groups_out = [
+            g.to_backup_dict(snode_names)
+            for g in s.scalars(select(UserGroup).order_by(UserGroup.id)).all()
+        ]
         # Tunnel tokens are server-bound secrets: export everything EXCEPT
         # the token. Restore mints a fresh token per tunnel (guide must be
         # re-downloaded, both servers updated) — never silently breaks links.
@@ -5655,7 +6142,7 @@ def api_backup(data: BackupIn, request: Request, admin: Admin = Depends(require_
         ]
     payload = {
         "zefira_backup": True,
-        "version": 9,
+        "version": BACKUP_FORMAT_VERSION,
         "exported_at": utcnow().isoformat(timespec="seconds") + "Z",
         # Lets restore detect OpenVPN credentials signed by another host's CA.
         "meta": {"ca_fingerprint": _ca_fingerprint()},
@@ -5676,6 +6163,7 @@ def api_backup(data: BackupIn, request: Request, admin: Admin = Depends(require_
         "settings": settings,
         "admins": admins,
         "users": users,
+        "user_groups": groups_out,
         "templates": templates_out,
         "blocked_sites": blocked_out,
         "api_tokens": tokens_out,
@@ -5789,6 +6277,108 @@ def _snapshot_db_before_restore() -> None:
         log.error("pre-restore snapshot failed: %s", exc)
 
 
+def _restore_group_section(s, rows, node_name_to_id: dict) -> tuple[dict, int, int]:
+    """Upsert the backup's user_groups by NAME; return (source id -> new id).
+
+    Group ids are database-local: the same group may already exist in the
+    destination under the same name with a different id, or the file may come
+    from another database entirely. References are therefore resolved through
+    the unique NAME, never the raw id, and the returned map is what user rows
+    are translated with.
+
+    The second return value is the number of groups restored, the third the
+    number of allowed-node references that could not be resolved (the node was
+    deleted in the source panel; a group's node list is advisory today, so the
+    reference is dropped and REPORTED rather than failing a whole restore).
+
+    Raises HTTPException (rolling the whole restore back) on a structurally
+    ambiguous section: duplicate names or ids, an invalid quota policy, or a
+    row that is not an object. A half-restored group table is worse than a
+    refused restore.
+    """
+    id_map: dict[int, int] = {}
+    restored = unresolved_nodes = 0
+    if rows is None:
+        return id_map, restored, unresolved_nodes
+    seen_names: set[str] = set()
+    seen_ids: set[int] = set()
+
+    def _protocols_csv(value) -> str:
+        if isinstance(value, list):
+            items = [str(p) for p in value]
+        else:
+            items = [p for p in str(value or "").split(",") if p]
+        # Same intersection as the live API: a hand-edited file cannot plant a
+        # protocol name the panel does not know.
+        return ",".join(dict.fromkeys(p for p in items if p in protocols.PROTOCOLS))
+
+    for raw in rows:
+        if not isinstance(raw, dict):
+            raise HTTPException(status_code=400, detail="Invalid user_groups row in this backup")
+        name = str(raw.get("name") or "").strip()
+        if not name or len(name) > 40:
+            raise HTTPException(status_code=400, detail="A user_groups row has an invalid name")
+        if name in seen_names:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Duplicate group name in this backup: {name}. Group references would be ambiguous.")
+        seen_names.add(name)
+        src_id = _rint(raw.get("id"), 1, 2**31 - 1)
+        if src_id is not None:
+            if src_id in seen_ids:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Duplicate group id in this backup: {src_id}")
+            seen_ids.add(src_id)
+        period = str(raw.get("quota_period") or "").strip()
+        if period not in ("", "daily", "weekly", "monthly"):
+            # "custom" needs per-user days, which a group does not carry; the
+            # live API refuses it for exactly that reason.
+            raise HTTPException(
+                status_code=400,
+                detail=f"Group {name}: unsupported quota_period {period!r}")
+        volume = _rfloat(raw.get("quota_period_volume_gb"), 0, 100000)
+        if period and (volume is None or volume <= 0):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Group {name}: quota_period requires quota_period_volume_gb")
+        node_ids: list[int] = []
+        node_names = raw.get("allowed_node_names")
+        if isinstance(node_names, list):
+            for nn in node_names:
+                nid = node_name_to_id.get(str(nn).strip())
+                if nid is None:
+                    unresolved_nodes += 1
+                elif nid not in node_ids:
+                    node_ids.append(nid)
+        fields = {
+            "note": str(raw.get("note") or "")[:200],
+            "default_protocols": _protocols_csv(raw.get("default_protocols")),
+            "allowed_protocols": _protocols_csv(raw.get("allowed_protocols")),
+            "default_volume_gb": _rfloat(raw.get("default_volume_gb"), 0.01, 100000),
+            "default_days": _rint(raw.get("default_days"), 1, 3650),
+            "default_device_limit": _rint(raw.get("default_device_limit"), 1, 1000),
+            "allowed_node_ids": ",".join(str(i) for i in node_ids),
+            "quota_period": period,
+            "quota_period_volume_gb": volume,
+        }
+        existing = s.scalar(select(UserGroup).where(UserGroup.name == name))
+        if existing is not None:
+            for key, value in fields.items():
+                setattr(existing, key, value)
+            dest_id = existing.id
+        else:
+            created = _rusdt(raw.get("created_at")) or utcnow()
+            row = UserGroup(name=name, created_at=created, **fields)
+            s.add(row)
+            s.flush()
+            dest_id = row.id
+        restored += 1
+        if src_id is not None:
+            id_map[src_id] = dest_id
+    return id_map, restored, unresolved_nodes
+
+
 def _apply_restore_tx(data: RestoreIn, request: Request, admin: Admin):
     """Shared restore transaction (plaintext + encrypted paths).
 
@@ -5821,6 +6411,18 @@ def _apply_restore_tx(data: RestoreIn, request: Request, admin: Admin):
 def _apply_restore_tx_locked(data: RestoreIn, request: Request, admin: Admin):
     now = utcnow()
     added_users = skipped = restored_settings = restored_admins = restored_templates = restored_blocked = restored_tokens = restored_snodes = restored_ibs = restored_tnodes = 0
+    restored_groups = group_node_refs_lost = 0
+    # A newer file may carry sections this panel cannot faithfully apply (a
+    # field it does not know is silently dropped by Pydantic). Refuse the
+    # WHOLE file instead of half-restoring it; older files (or no version at
+    # all) keep working exactly as before.
+    if data.version is not None and data.version > BACKUP_FORMAT_VERSION:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"This backup uses format version {data.version}, but this panel "
+                f"supports up to {BACKUP_FORMAT_VERSION}. Update the panel before "
+                f"restoring it."))
     # Rows the panel REFUSED on purpose (API tokens, admin credentials) are
     # not lost customers, so they are reported apart from `skipped`. Mixing
     # them in is what made a perfectly clean restore answer "(-3 skipped)".
@@ -5901,6 +6503,31 @@ def _apply_restore_tx_locked(data: RestoreIn, request: Request, admin: Admin):
         if _vol is None or _vol <= 0 or _used is None:
             skipped += 1
             continue
+        # TASK 001-F periodic-quota state. Validate it as a UNIT: a period
+        # without a per-cycle cap can never enforce anything, and "custom"
+        # without days has no computable boundary - both would import a row
+        # the live API refuses to create. A malformed timestamp is rejected
+        # too instead of being read as "no anchor" (that would turn a
+        # hand-edited file into a fail-open quota row).
+        q_period = (ru.quota_period or "").strip()
+        q_volume = _rfloat(ru.quota_period_volume_gb, 0, 100000)
+        if q_period and q_period not in ("daily", "weekly", "monthly", "custom"):
+            skipped += 1
+            continue
+        if q_period and (q_volume is None or q_volume <= 0):
+            skipped += 1
+            continue
+        if q_period == "custom" and ru.quota_period_days is None:
+            skipped += 1
+            continue
+        if ru.quota_reset_anchor not in (None, "") and _rusdt(ru.quota_reset_anchor) is None:
+            skipped += 1
+            continue
+        if ru.quota_last_reset not in (None, "") and _rusdt(ru.quota_last_reset) is None:
+            skipped += 1
+            continue
+        q_anchor = _rusdt(ru.quota_reset_anchor)
+        q_last = _rusdt(ru.quota_last_reset)
         # protocols is free-form in backups: intersect with known protocols so a
         # crafted/hand-edited file can neither 500 later code nor smuggle junk.
         # dict.fromkeys: "wireguard,wireguard" used to produce two identical
@@ -5961,7 +6588,7 @@ def _apply_restore_tx_locked(data: RestoreIn, request: Request, admin: Admin):
             except ValueError:
                 skipped += 1
                 continue
-        prepared_users.append(
+        prepared_users.append((
             VpnUser(
                 username=ru.username,
                 protocol=clean_protos[0],
@@ -5970,6 +6597,12 @@ def _apply_restore_tx_locked(data: RestoreIn, request: Request, admin: Admin):
                 volume_gb=_vol,
                 device_limit=ru.device_limit,
                 used_gb=_used,
+                total_used_gb=ru.total_used_gb,
+                quota_period=q_period or None,
+                quota_period_days=ru.quota_period_days,
+                quota_reset_anchor=q_anchor,
+                quota_last_reset=q_last,
+                quota_period_volume_gb=q_volume,
                 # parse_token, not the raw field: since v1.15.29 an exported token is a
                 # Fernet blob under the panel key, while a backup taken by an
                 # older panel still carries bare hex. Both must restore, or a
@@ -5988,18 +6621,20 @@ def _apply_restore_tx_locked(data: RestoreIn, request: Request, admin: Admin):
                 # to reset to "never seen" after every restore.
                 last_fetch_at=_rusdt(ru.last_fetch_at),
                 last_fetch_ip=(ru.last_fetch_ip or None),
-            )
-        )
+            ),
+            ru.owner_admin_id,
+            ru.group_id,
+        ))
     seen_names = set()
     seen_tokens = set()
     deduped = []
-    for pu in prepared_users:
+    for pu, owner_src, group_src in prepared_users:
         if pu.username in seen_names or pu.token in seen_tokens:
             skipped += 1
             continue
         seen_names.add(pu.username)
         seen_tokens.add(pu.token)
-        deduped.append(pu)
+        deduped.append((pu, owner_src, group_src))
     prepared_users = deduped
     # The guard above refuses an empty `users` list, but the wipe below depends
     # on `prepared_users`, and every per-row path can empty THAT while leaving
@@ -6018,10 +6653,97 @@ def _apply_restore_tx_locked(data: RestoreIn, request: Request, admin: Admin):
                    "contains usable ones." % len(data.users))
     _snapshot_db_before_restore()
     with db.s() as s:
+        # Reference targets FIRST (server nodes -> groups -> users): a group's
+        # allowed_node_ids and a user's group_id are foreign ids that must be
+        # remapped inside this one transaction, or a failure halfway would
+        # leave the panel with half-restored references.
+        if data.server_nodes is not None:
+            for rn in data.server_nodes:
+                try:
+                    if not isinstance(rn, dict):
+                        skipped += 1
+                        continue
+                    nname = str(rn.get("name", "")).strip()[:40]
+                    addr = str(rn.get("address", "")).strip()
+                    cport = _rint(rn.get("check_port", 443), 1, 65535)
+                    if (cport is None
+                            or not nname or not re.fullmatch(r"[a-zA-Z0-9 _\-]+", nname)
+                            or not re.fullmatch(r"[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?", addr)
+                            or _hostname_is_ssrf_blocked(addr)):
+                        skipped += 1
+                        continue
+                    note = str(rn.get("note", "") or "")[:200]
+                    en = rn.get("enabled", True)
+                    if s.scalar(select(ServerNode).where(ServerNode.name == nname)):
+                        already_present += 1
+                        continue
+                    s.add(ServerNode(name=nname, address=addr, check_port=cport,
+                                     note=note, enabled=_rbool(en, True)))
+                    restored_snodes += 1
+                except Exception:
+                    skipped += 1
+                    continue
+        node_name_to_id = {
+            n.name: n.id
+            for n in s.scalars(select(ServerNode)).all()
+        }
+        group_src_to_dst, restored_groups, group_node_refs_lost = _restore_group_section(
+            s, data.user_groups, node_name_to_id)
+        # Admin ids are local too, and admin ROWS are never imported (their
+        # password hashes are a credential the file's author chose). Ownership
+        # therefore resolves through the source id -> USERNAME map the backup
+        # carries, then username -> this panel's admin. An unresolvable owner
+        # aborts the restore: silently turning it into a panel-level customer
+        # is exactly the ownership loss this fix exists to prevent.
+        source_admin_names: dict[int, str] = {}
+        for raw_admin in (data.admins or []):
+            if not isinstance(raw_admin, dict):
+                continue
+            src_admin_id = _rint(raw_admin.get("id"), 1, 2**31 - 1)
+            src_admin_name = str(raw_admin.get("username") or "").strip()
+            if src_admin_id is None or not src_admin_name:
+                continue
+            if (src_admin_id in source_admin_names
+                    and source_admin_names[src_admin_id] != src_admin_name):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"The backup maps admin id {src_admin_id} to two different usernames")
+            source_admin_names[src_admin_id] = src_admin_name
+        dest_admin_ids = {
+            a.username: a.id for a in s.scalars(select(Admin)).all()
+        }
         for u in s.scalars(select(VpnUser)).all():
             s.delete(u)
         s.flush()
-        for pu in prepared_users:
+        for pu, owner_src, group_src in prepared_users:
+            if owner_src is not None:
+                owner_name = source_admin_names.get(owner_src)
+                if not owner_name:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Cannot resolve owner_admin_id {owner_src}: the backup's "
+                            f"admins section does not identify it. Restoring it would "
+                            f"silently make the customer panel-level, so it was refused."))
+                owner_dst = dest_admin_ids.get(owner_name)
+                if owner_dst is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Cannot resolve the reseller '{owner_name}' who owns a "
+                            f"customer in this backup: no admin with that username "
+                            f"exists on this panel. Create it first, then restore."))
+                pu.owner_admin_id = owner_dst
+            if group_src is not None:
+                group_dst = group_src_to_dst.get(group_src)
+                if group_dst is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Cannot resolve group_id {group_src}: the backup's "
+                            f"user_groups section does not define it. Restoring it "
+                            f"would silently ungroup the customer, so it was refused."))
+                pu.group_id = group_dst
             s.add(pu)
             added_users += 1
         if data.settings:
@@ -6246,36 +6968,6 @@ def _apply_restore_tx_locked(data: RestoreIn, request: Request, admin: Admin):
                 except Exception:
                     skipped += 1
                     continue
-        if data.server_nodes is not None:
-            for rn in data.server_nodes:
-                try:
-                    if not isinstance(rn, dict):
-                        skipped += 1
-                        continue
-                    nname = str(rn.get("name", "")).strip()[:40]
-                    addr = str(rn.get("address", "")).strip()
-                    cport = _rint(rn.get("check_port", 443), 1, 65535)
-                    if (cport is None
-                            or not nname or not re.fullmatch(r"[a-zA-Z0-9 _\-]+", nname)
-                            or not re.fullmatch(r"[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?", addr)
-                            or _hostname_is_ssrf_blocked(addr)):
-                        skipped += 1
-                        continue
-                    note = str(rn.get("note", "") or "")[:200]
-                    en = rn.get("enabled", True)
-                    if s.scalar(select(ServerNode).where(ServerNode.name == nname)):
-                        already_present += 1
-                        continue
-                    s.add(ServerNode(name=nname, address=addr, check_port=cport,
-                                     note=note, enabled=_rbool(en, True)))
-                    restored_snodes += 1
-                except Exception:
-                    skipped += 1
-                    continue
-        node_name_to_id = {
-            n.name: n.id
-            for n in s.scalars(select(ServerNode)).all()
-        }
         # The port-conflict check needs the sub_port this restore will leave
         # behind. load_srv() reads through a NEW session, so settings written
         # earlier in this (uncommitted) transaction were invisible to it and
@@ -6454,7 +7146,7 @@ def _apply_restore_tx_locked(data: RestoreIn, request: Request, admin: Admin):
             f"+{added_users} users (-{skipped} skipped, -{already_present} already present, "
             f"-{refused} refused by design, "
             f"-{skipped_settings_lost} settings lost), "
-            f"settings={restored_settings}, admins={restored_admins}, blocked={restored_blocked}, templates={restored_templates}, tokens={restored_tokens}, snodes={restored_snodes}, inbounds={restored_ibs}, tunnels={restored_tnodes} by {admin.username}",
+            f"settings={restored_settings}, admins={restored_admins}, blocked={restored_blocked}, templates={restored_templates}, tokens={restored_tokens}, snodes={restored_snodes}, inbounds={restored_ibs}, tunnels={restored_tnodes}, groups={restored_groups} by {admin.username}",
             client_ip(request),
         )
         s.commit()
@@ -6498,6 +7190,8 @@ def _apply_restore_tx_locked(data: RestoreIn, request: Request, admin: Admin):
             "restored_snodes": restored_snodes,
             "restored_inbounds": restored_ibs,
             "restored_tunnels": restored_tnodes,
+            "restored_groups": restored_groups,
+            "group_node_refs_lost": group_node_refs_lost,
             "tunnel_note": "Tunnel tokens are never restored: fresh tokens were minted, re-download each guide and update both servers" if restored_tnodes else "",
             "credentials_note": (
                 "Admin passwords and API tokens in the file were NOT imported "
@@ -6556,6 +7250,8 @@ def api_restore_encrypted(data: RestoreEncryptedIn, request: Request, admin: Adm
             password_confirm=data.password_confirm,
             zefira_backup=True,
             users=inner["users"],
+            version=inner.get("version"),
+            user_groups=inner.get("user_groups"),
             admins=inner.get("admins"),
             settings=inner.get("settings"),
             templates=inner.get("templates"),
@@ -7987,7 +8683,8 @@ def api_stats(admin: Admin = Depends(require_admin)):
 
 @app.get("/api/users")
 def api_users(request: Request, q: str = "", limit: int = 500,
-              offset: int = 0, admin: Admin = Depends(require_admin)):
+              offset: int = 0, group_id: int | None = None,
+              admin: Admin = Depends(require_admin)):
     q = q.strip()[:64]
     # This is a credential disclosure, not a plain list read: every item
     # carries the customer's `token`, and that token is a working
@@ -8018,11 +8715,26 @@ def api_users(request: Request, q: str = "", limit: int = 500,
     limit = max(1, min(int(limit) if str(limit).lstrip("-").isdigit() else 500, 500))
     offset = max(0, min(int(offset) if str(offset).lstrip("-").isdigit() else 0, 1_000_000))
     q_esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    scope = _reseller_scope(admin)
     stmt = select(VpnUser).order_by(VpnUser.id.desc()).limit(limit).offset(offset)
     count_stmt = select(func.count()).select_from(VpnUser)
+    if scope is not None:
+        stmt = stmt.where(scope)
+        count_stmt = count_stmt.where(scope)
+    # TASK 001-D: group filter. ABSENT (None) = no filter; 0 = ungrouped;
+    # a positive id = that group. 0 must NOT be treated as "absent": the
+    # falsy check would silently return every user instead of the ungrouped
+    # ones. A junk value is treated like absent rather than leaking rows.
+    if group_id is not None and group_id >= 0:
+        g_scope = (VpnUser.group_id == group_id if group_id > 0
+                   else VpnUser.group_id.is_(None))
+        stmt = stmt.where(g_scope)
+        count_stmt = count_stmt.where(g_scope)
     if q_esc:
         like = f"%{q_esc}%"
         cond = VpnUser.username.like(like, escape="\\") | VpnUser.note.like(like, escape="\\")
+        if scope is not None:
+            cond = cond & scope
         stmt = (
             select(VpnUser)
             .where(cond)
@@ -8032,9 +8744,91 @@ def api_users(request: Request, q: str = "", limit: int = 500,
         )
         count_stmt = select(func.count()).select_from(VpnUser).where(cond)
     with db.s() as s:
-        items = [u.to_dict() for u in s.scalars(stmt)]
+        rows = list(s.scalars(stmt))
+        # TASK 001-F: a list read is where the panel shows current-cycle
+        # usage, so a boundary that passed since the last fetch is rolled
+        # here too (same single-claim UPDATE as /sub). One commit per page.
+        rolled = False
+        for u in rows:
+            try:
+                if _maybe_periodic_reset(s, u):
+                    rolled = True
+                    audit(s, "QUOTA_RESET",
+                          f"{u.username} periodic cycle rolled ({u.quota_period})",
+                          client_ip(request))
+            except (TypeError, ValueError):
+                pass  # a hand-edited row degrades, never breaks the list
+        if rolled:
+            _commit(s)
+        items = [u.to_dict() for u in rows]
         total = s.scalar(count_stmt) or 0
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@app.get("/api/my/stats")
+def api_my_stats(request: Request, admin: Admin = Depends(require_admin)):
+    """TASK 001-C: the signed-in reseller's OWN performance report.
+
+    Same buckets as /api/stats, but every number is computed over the rows
+    this admin owns — a reseller can never learn another reseller's (or the
+    panel's) totals from here. The allocation part reports how much of the
+    owner-set quota is still free; NULL limit = unlimited (null in JSON).
+    """
+    now = utcnow()
+    soon = now + timedelta(days=7)
+    with db.s() as s:
+        scope = _reseller_scope(admin)
+        q = select(VpnUser.is_active, VpnUser.expires_at, VpnUser.volume_gb,
+                   VpnUser.used_gb, VpnUser.start_on_first_use)
+        if scope is not None:
+            q = q.where(scope)
+        rows = s.execute(q).all()
+        if scope is not None:
+            owned, allocated = _reseller_alloc(s, admin)
+        else:
+            owned = allocated = None
+        max_users = admin.max_users if admin.role == "reseller" else None
+        max_vol = (admin.max_total_volume_gb if admin.role == "reseller" else None)
+    active = expired = disabled = expiring_soon = pending_start = limited = 0
+    volume_total = used_total = 0.0
+    for is_active, expires_at, vol, used, sof in rows:
+        vol = vol or 0
+        used = used or 0
+        volume_total += vol
+        used_total += used
+        if not is_active:
+            disabled += 1
+            continue
+        pending = sof and expires_at is not None and expires_at.year >= PENDING_YEAR
+        if pending:
+            pending_start += 1
+            continue
+        if used >= vol:
+            limited += 1
+        if expires_at is None or expires_at <= now:
+            expired += 1
+        elif expires_at <= soon:
+            expiring_soon += 1
+        else:
+            active += 1
+    return {
+        "total_users": owned if owned is not None else len(rows),
+        "active_users": active,
+        "expired_users": expired,
+        "disabled_users": disabled,
+        "expiring_soon": expiring_soon,
+        "pending_start": pending_start,
+        "limited_users": limited,
+        "volume_total_gb": round(volume_total, 4),
+        "used_total_gb": round(used_total, 4),
+        "max_users": max_users,
+        "max_total_volume_gb": max_vol,
+        "remaining_users": (max_users - owned) if (max_users is not None and owned is not None) else None,
+        "remaining_volume_gb": (
+            round(max_vol - allocated, 4)
+            if (max_vol is not None and allocated is not None) else None
+        ),
+    }
 
 
 @app.post("/api/users")
@@ -8072,6 +8866,36 @@ def api_create_user(data: UserCreateIn, request: Request, admin: Admin = Depends
                 start_on_first_use = bool(tpl.start_on_first_use)
             if device_limit is None:
                 device_limit = tpl.device_limit
+    # TASK 001-D: a group fills the REMAINING blanks the way a template does,
+    # and its allowed_protocols constrain the request. Explicit fields always
+    # win over group defaults.
+    if data.group_id is not None:
+        with db.s() as s:
+            grp = s.get(UserGroup, _oid(data.group_id))
+            if grp is None:
+                raise HTTPException(status_code=404, detail="Group not found")
+            grp_protos = [p for p in (grp.default_protocols or "").split(",") if p]
+            allowed = [p for p in (grp.allowed_protocols or "").split(",") if p]
+            if allowed and proto_list and not set(proto_list) <= set(allowed):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Protocol(s) not allowed by the group's policy")
+            if not proto_list:
+                proto_list = grp_protos
+            if volume_gb is None and grp.default_volume_gb is not None:
+                volume_gb = grp.default_volume_gb
+            if days is None and grp.default_days is not None:
+                days = grp.default_days
+            if device_limit is None and grp.default_device_limit is not None:
+                device_limit = grp.default_device_limit
+            # TASK 001-F: the group's periodic-quota default fills the blank
+            # the same way — future creates only, never retroactive.
+            if data.quota_period is None and grp.quota_period:
+                data_quota_period = grp.quota_period
+                data_quota_volume = grp.quota_period_volume_gb
+            else:
+                data_quota_period = data.quota_period
+                data_quota_volume = data.quota_period_volume_gb
     missing = [n for n, v in (("protocols", proto_list), ("volume_gb", volume_gb), ("days", days))
                if not v]
     if missing:
@@ -8088,6 +8912,12 @@ def api_create_user(data: UserCreateIn, request: Request, admin: Admin = Depends
     with db.s() as s:
         if s.scalar(select(func.count()).select_from(VpnUser)) >= 10000:
             raise HTTPException(status_code=413, detail="User limit reached (10000)")
+        # TASK 001-C: a reseller's allocation limits are checked BEFORE the
+        # expensive provisioning work, so a rejected create never mints
+        # secrets that are then thrown away.
+        if admin.role == "reseller":
+            vol_gb = float(volume_gb or 0)
+            _check_reseller_alloc(s, admin, new_users=1, volume_delta=vol_gb)
         exists = s.scalar(select(VpnUser.id).where(VpnUser.username == data.username))
         if exists:
             raise HTTPException(status_code=409, detail="This username is already taken")
@@ -8109,7 +8939,30 @@ def api_create_user(data: UserCreateIn, request: Request, admin: Admin = Depends
             duration_days=days if start_on_first_use else None,
             created_at=now,
             expires_at=expires,
+            owner_admin_id=admin.id if admin.role == "reseller" else None,
+            group_id=data.group_id,
         )
+        # TASK 001-F: periodic quota at create time (explicit fields win over
+        # the group default, which filled data_quota_* when a group was set).
+        eff_period = (data_quota_period if data.group_id is not None
+                      else data.quota_period)
+        eff_volume = (data_quota_volume if data.group_id is not None
+                      else data.quota_period_volume_gb)
+        if eff_period and eff_volume is None:
+            raise HTTPException(
+                status_code=422,
+                detail="periodic quota requires quota_period_volume_gb")
+        if eff_period:
+            user.quota_period = eff_period
+            user.quota_period_days = (data.quota_period_days
+                                      if eff_period == "custom" else None)
+            user.quota_period_volume_gb = eff_volume
+            user.quota_reset_anchor = now
+            user.quota_last_reset = now
+            user.total_used_gb = 0.0
+            audit_flags_quota = " quota:" + eff_period
+        else:
+            audit_flags_quota = ""
         s.add(user)
         # Single commit with the audit inside it: a 500 must never follow a
         # mutation (the client would retry into a confusing 409 while the
@@ -8121,7 +8974,7 @@ def api_create_user(data: UserCreateIn, request: Request, admin: Admin = Depends
             flags += " starts-on-first-use"
         if device_limit:
             flags += f" max-{device_limit}-dev"
-        audit(s, "USER_CREATE", f"{data.username}{flags} by {actor(admin, request)}", client_ip(request))
+        audit(s, "USER_CREATE", f"{data.username}{flags}{audit_flags_quota} by {actor(admin, request)}", client_ip(request))
         out = user.to_dict()
         try:
             _commit(s)
@@ -8135,6 +8988,122 @@ def api_create_user(data: UserCreateIn, request: Request, admin: Admin = Depends
     return out
 
 
+def _periodic_step_boundary(anchor: datetime, period: str, days) -> datetime | None:
+    """ONE boundary after `anchor` for the given period, or None when the
+    period is off/invalid. Calendar months for "monthly" (month lengths
+    vary, so it is date arithmetic, not a fixed timedelta)."""
+    if period == "daily":
+        return anchor + timedelta(days=1)
+    if period == "weekly":
+        return anchor + timedelta(days=7)
+    if period == "monthly":
+        nm = anchor.month + 1
+        ny = anchor.year + (nm - 1) // 12
+        nm = (nm - 1) % 12 + 1
+        try:
+            return anchor.replace(year=ny, month=nm)
+        except ValueError:
+            # Day-of-month out of range (e.g. Jan 31 -> Feb 31): clamp to
+            # the last day of that month.
+            import calendar
+            return anchor.replace(year=ny, month=nm,
+                                  day=calendar.monthrange(ny, nm)[1])
+    if period == "custom":
+        if not days:
+            return None
+        return anchor + timedelta(days=days)
+    return None
+
+
+def _periodic_due(user) -> bool:
+    """True when at least ONE boundary has passed since the cycle anchor.
+
+    A boundary that passed is what triggers a roll; comparing a FUTURE
+    boundary against now (the old check) can never be true.
+    """
+    if not user.quota_period or user.quota_reset_anchor is None:
+        return False
+    first = _periodic_step_boundary(user.quota_reset_anchor, user.quota_period,
+                                    user.quota_period_days)
+    return first is not None and first <= utcnow()
+
+
+def _periodic_next_reset(user) -> datetime | None:
+    """The first boundary STRICTLY AFTER now, walking forward from the
+    anchor, or None when the periodic quota is off or not yet anchored.
+    This becomes the new anchor after a roll, so the next cycle is whole."""
+    if not user.quota_period or user.quota_reset_anchor is None:
+        return None
+    nxt = user.quota_reset_anchor
+    now = utcnow()
+    # Guard against an absurd number of iterations on a stale anchor.
+    for _ in range(100000):
+        nxt = _periodic_step_boundary(nxt, user.quota_period, user.quota_period_days)
+        if nxt is None:
+            return None
+        if nxt > now:
+            return nxt
+    return None
+
+
+def _maybe_periodic_reset(s, user) -> bool:
+    """Roll the periodic quota boundary if it has passed.
+
+    ONE atomic conditional UPDATE (the SOFU-claim pattern): exactly one
+    racer performs the reset — used_gb moves into the lifetime accumulator
+    (history preserved), used_gb zeroed, anchor advanced. Returns True when
+    this call performed the reset.
+    """
+    if not user.quota_period or user.quota_reset_anchor is None:
+        return False
+    if not _periodic_due(user):
+        return False
+    nxt = _periodic_next_reset(user)
+    if nxt is None:
+        return False
+    rolled_at = utcnow()
+    claimed = s.execute(
+        update(VpnUser)
+        .where(
+            VpnUser.id == user.id,
+            VpnUser.quota_period.is_(user.quota_period),
+            # "<=", not "==": the anchor is a DateTime and SQLite compares its
+            # text form. A hand-edited/legacy anchor stored without
+            # microseconds ("...:00") never equals the bound value
+            # ("...:00.000000"), so an equality claim would silently skip the
+            # roll forever. A racer that already advanced the anchor leaves a
+            # FUTURE value behind, so this predicate is false for it: the
+            # claim stays single-winner.
+            VpnUser.quota_reset_anchor <= user.quota_reset_anchor,
+        )
+        .values(
+            total_used_gb=(VpnUser.total_used_gb or 0.0) + (VpnUser.used_gb or 0.0),
+            used_gb=0.0,
+            # The time of the roll, not the start of the cycle that ended:
+            # a manual reset records utcnow() too, so the field means the
+            # same thing whichever path wrote it.
+            quota_last_reset=rolled_at,
+            quota_reset_anchor=nxt,
+        )
+        # The SET uses SQL-side arithmetic, so the ORM cannot evaluate it.
+        # Keep the identity map out of it and update the object below from
+        # the values we know: no stale-attribute surprises in to_dict().
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if claimed:
+        # Do NOT write the computed values back onto the ORM object. Those
+        # attributes would be flushed by the caller's commit as ABSOLUTE
+        # values computed from a row read BEFORE this UPDATE, overwriting a
+        # concurrent PATCH/reset commit - measured, a whole cycle's used_gb
+        # vanished from the lifetime total. Expire them instead: the next read
+        # reloads the committed row (and expire_on_commit does the same after
+        # the caller's commit).
+        s.expire(user, ["used_gb", "total_used_gb",
+                        "quota_last_reset", "quota_reset_anchor"])
+        return True
+    return False
+
+
 def _oid(value: int) -> int:
     """Validate integer IDs from the path: huge values overflow the SQLite
     INTEGER binding (-> unhandled 500) and non-positive ids never exist.
@@ -8144,11 +9113,215 @@ def _oid(value: int) -> int:
     raise HTTPException(status_code=404, detail="Not found")
 
 
+# ---- TASK 003-D (F-04): group protocol policy gate -------------------------
+# A group's allowed_protocols is checked when a user is CREATED into it
+# (POST /api/users, TASK 001-D) — but the same restriction was silently
+# bypassed whenever an EXISTING user was MOVED into it. This helper is the
+# single shared policy: one meaning of "restricted", one comparison, one
+# error, enforced on every group-assignment path (PATCH and bulk set_group).
+def _check_group_protocols(allowed: str | None, user_protocols: list[str],
+                           group_name: str) -> None:
+    """Reject a move when the group's allowed_protocols excludes the user's.
+
+    Legacy behaviour is preserved exactly:
+      - an empty/absent allowed list means UNRESTRICTED (no check at all);
+      - values are compared as canonical protocol tokens (protocols.PROTOCOLS
+        spelling; the panel has no aliases, so there is nothing to normalize
+        beyond exact token matching);
+      - the user's CURRENT protocols win: they are never rewritten, the move
+        is refused instead (422), and unknown protocol values on legacy rows
+        fail closed against a restricted group (they can never match);
+      - moving OUT (clear_group / ungroup) never calls this — leaving a group
+        cannot violate its policy.
+    The detail names only the user's own protocol and the destination group,
+    never other customers.
+    """
+    allowed_list = [p for p in (allowed or "").split(",") if p]
+    if not allowed_list:
+        return  # unrestricted group: legacy behaviour, no gate
+    protos = {str(p).strip().lower() for p in (user_protocols or []) if str(p).strip()}
+    if not protos <= {p.strip().lower() for p in allowed_list}:
+        raise HTTPException(
+            status_code=422,
+            detail="Protocol(s) %s not allowed by the group's policy "
+                   "(group: %s)" % (", ".join(sorted(protos)), group_name))
+
+
+# ---- TASK 001-E: bulk user operations -------------------------------------
+# One call applies ONE operation to an EXPLICIT id list, per-user results,
+# never a partial-silent failure. RBAC: POST /api/users/bulk maps to
+# CAP_USERS_BULK (owner/admin) — resellers use the per-user endpoints,
+# whose ownership scoping is per-row; a bulk "reseller" op would need a
+# scoped set_group/clear_group, which Phase 2 can add.
+bulk_limiter = SlidingWindowLimiter(max_events=20, window_seconds=900)
+
+
+@app.post("/api/users/bulk")
+def api_users_bulk(data: BulkUsersIn, request: Request,
+                   admin: Admin = Depends(require_admin)):
+    # The RBAC gate already requires CAP_USERS_BULK before this function
+    # runs. The explicit refusal stays as defense in depth: the id read below
+    # is NOT ownership-scoped, so a reseller reaching it would be an IDOR
+    # even if the matrix were loosened by mistake.
+    if admin.role == "reseller":
+        raise HTTPException(status_code=403,
+                            detail="Insufficient permissions for this action")
+    if not bulk_limiter.hit(f"bulk|{admin.id}"):
+        raise HTTPException(status_code=429, detail="Too many bulk operations, wait a while")
+    ids = data.user_ids[:2000]
+    with db.s() as s:
+        rows = s.scalars(select(VpnUser).where(VpnUser.id.in_(ids))).all()
+        by_id = {u.id: u for u in rows}
+        results = []
+        for uid in ids:
+            user = by_id.get(uid)
+            if user is None:
+                results.append({"id": uid, "status": "not_found"})
+                continue
+            try:
+                if data.op == "enable":
+                    if not user.is_active:
+                        user.is_active = True
+                    results.append({"id": uid, "status": "ok", "change": "enabled"})
+                elif data.op == "disable":
+                    if user.is_active:
+                        user.is_active = False
+                    results.append({"id": uid, "status": "ok", "change": "paused"})
+                elif data.op == "extend_days":
+                    now = utcnow()
+                    if user.expires_at and user.expires_at.year >= PENDING_YEAR:
+                        base = now
+                        user.start_on_first_use = False
+                        user.duration_days = None
+                    elif user.expires_at and user.expires_at > now:
+                        base = user.expires_at
+                    else:
+                        base = now
+                    user.expires_at = base + timedelta(days=data.extend_days)
+                    results.append({"id": uid, "status": "ok",
+                                    "change": f"+{data.extend_days}d"})
+                elif data.op == "add_volume_gb":
+                    if admin.role == "reseller":
+                        _check_reseller_alloc(s, admin,
+                                              volume_delta=float(data.add_volume_gb))
+                    user.volume_gb = min(100000, max(0.01, user.volume_gb + data.add_volume_gb))
+                    results.append({"id": uid, "status": "ok",
+                                    "change": f"vol+{data.add_volume_gb}"})
+                elif data.op == "set_group":
+                    grp = s.get(UserGroup, _oid(data.set_group_id))
+                    if grp is None:
+                        results.append({"id": uid, "status": "failed",
+                                        "detail": "Group not found"})
+                        continue
+                    # TASK 003-D (F-04): the destination group's policy binds
+                    # here too, per row, same contract as the create path.
+                    try:
+                        _check_group_protocols(
+                            grp.allowed_protocols, user.protocols_list(), grp.name)
+                    except HTTPException as exc:
+                        results.append({"id": uid, "status": "failed",
+                                        "detail": exc.detail})
+                        continue
+                    user.group_id = grp.id
+                    results.append({"id": uid, "status": "ok",
+                                    "change": f"group={grp.name}"})
+                elif data.op == "clear_group":
+                    user.group_id = None
+                    results.append({"id": uid, "status": "ok", "change": "group=none"})
+                elif data.op == "set_device_limit":
+                    if data.set_device_limit <= 0:
+                        user.device_limit = None
+                        results.append({"id": uid, "status": "ok", "change": "dev=unlimited"})
+                    else:
+                        user.device_limit = data.set_device_limit
+                        results.append({"id": uid, "status": "ok",
+                                        "change": f"dev={data.set_device_limit}"})
+            except HTTPException as exc:
+                s.rollback()
+                results.append({"id": uid, "status": "failed", "detail": exc.detail})
+        ok_n = sum(1 for r in results if r["status"] == "ok")
+        skipped_n = len(results) - ok_n
+        audit(s, "BULK_OP",
+              f"{data.op} over {len(ids)} id(s): ok={ok_n} skipped={skipped_n} "
+              f"by {actor(admin, request)}", client_ip(request))
+        try:
+            _commit(s)
+        except OperationalError:
+            raise HTTPException(status_code=503, detail="Database busy, try again")
+    log.info("Bulk %s over %d ids ok=%d skipped=%d by %s",
+             data.op, len(ids), ok_n, skipped_n, admin.username)
+    return {
+        "op": data.op,
+        "requested": len(ids),
+        "ok": ok_n,
+        "skipped": skipped_n,
+        "results": results,
+    }
+
+
 def _get_user_or_404(s, user_id: int) -> VpnUser:
     user = s.get(VpnUser, _oid(user_id))
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return user
+
+
+def _scoped_user_or_404(s, user_id: int, admin: Admin) -> VpnUser:
+    """TASK 001-C: the per-row ownership check.
+
+    A reseller may only ever touch a customer whose owner_admin_id is their
+    own id. The answer for somebody else's customer is 404, not 403: a 403
+    would confirm the customer EXISTS, which is exactly what an IDOR probe
+    is fishing for. Owner/admin keep the unscoped view.
+    """
+    user = _get_user_or_404(s, user_id)
+    if admin.role == "reseller" and user.owner_admin_id != admin.id:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
+
+
+def _reseller_scope(admin: Admin):
+    """The WHERE fragment limiting a query to the caller's own customers,
+    or None when the caller is not scoped (owner/admin/support/viewer)."""
+    if admin.role == "reseller":
+        return VpnUser.owner_admin_id == admin.id
+    return None
+
+
+def _reseller_alloc(s, admin: Admin) -> tuple[int, float]:
+    """(owned user count, allocated volume sum) for one reseller."""
+    cnt = s.scalar(
+        select(func.count()).select_from(VpnUser)
+        .where(VpnUser.owner_admin_id == admin.id)
+    ) or 0
+    vol = s.scalar(
+        select(func.coalesce(func.sum(VpnUser.volume_gb), 0.0))
+        .where(VpnUser.owner_admin_id == admin.id)
+    ) or 0.0
+    return int(cnt), float(vol)
+
+
+def _check_reseller_alloc(s, admin: Admin, *, new_users: int = 0,
+                          volume_delta: float = 0.0) -> None:
+    """Enforce a reseller's allocation limits BEFORE any write.
+
+    Both limits are NULL = unlimited. The volume limit is checked with an
+    epsilon, mirroring the quota gate: binary float drift must not reject
+    an allocation that is exactly at the limit.
+    """
+    if admin.role != "reseller":
+        return
+    cnt, vol = _reseller_alloc(s, admin)
+    if admin.max_users is not None and cnt + new_users > int(admin.max_users):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Reseller user limit reached ({int(admin.max_users)})")
+    if admin.max_total_volume_gb is not None:
+        limit = float(admin.max_total_volume_gb)
+        if vol + volume_delta - limit > 1e-9:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Reseller volume allocation limit reached ({limit:g} GB)")
 
 
 @app.patch("/api/users/{user_id}")
@@ -8158,6 +9331,67 @@ def api_patch_user(user_id: int, data: UserPatchIn, request: Request, admin: Adm
     # FastAPI inspects a clean signature here.
     with _user_stripe(user_id):
         return _api_patch_user_impl(user_id, data, request, admin)
+
+
+def _usage_sql_update(s, user_id: int, *, add: float | None = None,
+                      set_to: float | None = None,
+                      reset: bool = False) -> None:
+    """Apply ONE usage-counter change with SQL-side arithmetic.
+
+    The counters are mutated by several paths at once: the /sub rollover, the
+    list page's rollover, PATCH and the reset endpoint. Computing the new value
+    in Python means the last writer commits numbers derived from a row it read
+    BEFORE another writer committed - a classic lost update. Measured on the
+    pre-fix code with two forced interleavings: a rollover's whole used_gb
+    disappeared from total_used_gb, and two +3 additions left used_gb at 3
+    instead of 6 (so the periodic cap was understated and served past it).
+
+    SQL evaluates the right-hand side against the CURRENT row, under the write
+    lock this UPDATE takes, so concurrent changes COMPOSE instead of
+    overwriting each other:
+        add=d    used = clamp(used + d); if d > 0: total += d
+        set_to=X used = X;               total += max(0, X - used-before)
+        reset    total += used;          used = 0
+    This preserves the panel's established semantics exactly (an addition lands
+    in both counters, and a later reset moves the cycle into lifetime once -
+    periodic_quota_test asserts both).
+
+    The ORM object is deliberately not synchronised: the caller commits and
+    expire_on_commit reloads the row, so no stale attribute can be flushed.
+    """
+    used_now = func.coalesce(VpnUser.used_gb, 0.0)
+    total_now = func.coalesce(VpnUser.total_used_gb, 0.0)
+    values: dict = {}
+    if add is not None:
+        delta = float(add)
+        grown = used_now + delta
+        values["used_gb"] = case(
+            (grown < 0, 0.0),
+            (grown > 1000000, 1000000.0),
+            else_=grown,
+        )
+        if delta > 0:
+            values["total_used_gb"] = total_now + delta
+    elif set_to is not None:
+        new_used = float(set_to)
+        values["used_gb"] = new_used
+        values["total_used_gb"] = total_now + case(
+            (used_now < new_used, new_used - used_now),
+            else_=0.0,
+        )
+    elif reset:
+        values["used_gb"] = 0.0
+        values["total_used_gb"] = total_now + used_now
+    else:
+        return
+    changed = s.execute(
+        update(VpnUser)
+        .where(VpnUser.id == user_id)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if not changed:
+        raise HTTPException(status_code=404, detail="User not found")
 
 
 def _api_patch_user_impl(user_id: int, data: UserPatchIn, request: Request, admin: Admin):
@@ -8172,8 +9406,19 @@ def _api_patch_user_impl(user_id: int, data: UserPatchIn, request: Request, admi
                    "device_limit, is_active, extend_days, reset_used).",
         )
     with db.s() as s:
-        user = _get_user_or_404(s, user_id)
+        user = _scoped_user_or_404(s, user_id, admin)
         changes = []
+        # TASK 001-C: a reseller may not write the usage counters — those are
+        # the panel's own accounting (and what the quota gate reads). A
+        # reseller "renewing" a customer by zeroing usage would hand out free
+        # traffic; usage resets stay an owner/admin/developer-API operation.
+        if admin.role == "reseller" and (
+            data.used_gb is not None or data.add_used_gb is not None
+            or data.reset_used
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Resellers cannot change usage counters")
         if data.is_active is not None:
             user.is_active = data.is_active
             changes.append("active" if data.is_active else "paused")
@@ -8195,14 +9440,24 @@ def _api_patch_user_impl(user_id: int, data: UserPatchIn, request: Request, admi
             user.expires_at = base + timedelta(days=extend_days)
             changes.append(f"+{extend_days}d")
         if data.add_volume_gb is not None:
+            # TASK 001-C: check the reseller's allocation BEFORE the write.
+            if admin.role == "reseller":
+                target = float(user.volume_gb or 0) + data.add_volume_gb
+                _check_reseller_alloc(s, admin, volume_delta=target - float(user.volume_gb or 0))
             user.volume_gb = min(100000, max(0.01, user.volume_gb + data.add_volume_gb))
             changes.append(f"vol+{data.add_volume_gb}")
         if data.add_used_gb is not None:
-            user.used_gb = min(1000000, max(0.0, user.used_gb + data.add_used_gb))
+            # TASK 001-F: positive deltas accumulate lifetime usage too.
+            # SQL-side: a concurrent rollover/reset must compose with this,
+            # not be overwritten by a value computed from a stale read.
+            _usage_sql_update(s, user.id, add=data.add_used_gb)
             changes.append(f"used{data.add_used_gb:+g}")
         if data.used_gb is not None:
-            # Absolute usage (REST semantics: PATCH sets the field).
-            user.used_gb = data.used_gb
+            # Absolute usage (REST semantics: PATCH sets the field). A
+            # positive SET over the current value is a growth: the lifetime
+            # accumulator absorbs the difference once. A SET down is a
+            # correction, not negative traffic: lifetime never shrinks.
+            _usage_sql_update(s, user.id, set_to=data.used_gb)
             changes.append(f"used={data.used_gb:g}")
         note_value = data.set_note if data.set_note is not None else data.note
         if note_value is not None:
@@ -8210,10 +9465,16 @@ def _api_patch_user_impl(user_id: int, data: UserPatchIn, request: Request, admi
             changes.append("note")
         new_volume = data.set_volume_gb if data.set_volume_gb is not None else data.volume_gb
         if new_volume is not None:
+            if admin.role == "reseller":
+                _check_reseller_alloc(s, admin, volume_delta=float(new_volume) - float(user.volume_gb or 0))
             user.volume_gb = new_volume
             changes.append(f"vol={new_volume:g}")
         if data.reset_used:
-            user.used_gb = 0.0
+            # TASK 001-F: a reset moves the cycle usage into the lifetime
+            # accumulator so history is never destroyed (same as reset-usage),
+            # as one SQL-side transfer so a concurrent rollover cannot be
+            # overwritten by a stale total.
+            _usage_sql_update(s, user.id, reset=True)
             changes.append("used=0")
         new_dev = data.set_device_limit if data.set_device_limit is not None else data.device_limit
         if new_dev is not None:
@@ -8223,6 +9484,60 @@ def _api_patch_user_impl(user_id: int, data: UserPatchIn, request: Request, admi
             else:
                 user.device_limit = new_dev
                 changes.append(f"dev={new_dev}")
+        # TASK 001-D: group assignment. Resolving the group happens inside
+        # the same transaction so a deleted group cannot be assigned. Also
+        # fix the naming: data.group_id is None on absence, so the "same"
+        # note only fires for a REAL same-group patch.
+        if data.clear_group:
+            if user.group_id is not None:
+                user.group_id = None
+                changes.append("group=none")
+        if data.group_id is not None:
+            grp = s.get(UserGroup, _oid(data.group_id))
+            if grp is None:
+                raise HTTPException(status_code=404, detail="Group not found")
+            if user.group_id != grp.id:
+                # TASK 003-D (F-04): the destination group's policy binds on a
+                # move, exactly as it does at create time (TASK 001-D). The
+                # pair is validated BEFORE any write, so a rejection leaves
+                # the row (and every other field of this PATCH) untouched.
+                _check_group_protocols(
+                    grp.allowed_protocols, user.protocols_list(), grp.name)
+                user.group_id = grp.id
+                changes.append(f"group={grp.name}")
+        # TASK 001-F: periodic quota changes. Setting a period re-anchors the
+        # cycle NOW (so "monthly from today" means today); "none" clears it.
+        if data.set_quota_period is not None:
+            qv = data.set_quota_period_volume_gb
+            qd = data.set_quota_period_days
+            if data.set_quota_period == "none":
+                if user.quota_period:
+                    user.quota_period = None
+                    user.quota_period_days = None
+                    user.quota_reset_anchor = None
+                    user.quota_last_reset = None
+                    user.quota_period_volume_gb = None
+                    changes.append("quota=none")
+                else:
+                    changes.append("quota=same")
+            elif (data.set_quota_period != user.quota_period
+                  or qv is not None and qv != user.quota_period_volume_gb
+                  or qd is not None and qd != user.quota_period_days
+                  or user.quota_reset_anchor is None):
+                if data.set_quota_period == "custom" and qd is None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="custom quota period requires set_quota_period_days")
+                user.quota_period = data.set_quota_period
+                user.quota_period_days = qd if data.set_quota_period == "custom" else None
+                user.quota_period_volume_gb = qv if qv is not None else user.quota_period_volume_gb
+                if user.quota_period_volume_gb is None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="periodic quota requires set_quota_period_volume_gb")
+                user.quota_reset_anchor = utcnow()
+                user.quota_last_reset = utcnow()
+                changes.append(f"quota={data.set_quota_period}")
         new_expiry = data.set_expires_at or data.expires_at
         if new_expiry:
             try:
@@ -8306,7 +9621,25 @@ def api_reset_usage(user_id: int, request: Request, admin: Admin = Depends(requi
 def _api_reset_usage_impl(user_id: int, request: Request, admin: Admin):
     with db.s() as s:
         user = _get_user_or_404(s, user_id)
-        user.used_gb = 0.0
+        # TASK 001-F: a manual reset moves the cycle usage into the lifetime
+        # accumulator first, so "reset usage" no longer destroys history.
+        # SQL-side transfer: a concurrent rollover/reset composes with it
+        # instead of being overwritten by a stale Python total.
+        _usage_sql_update(s, user.id, reset=True)
+        # A manual reset also re-anchors the periodic cycle (if one is on),
+        # so the next periodic window starts from NOW - matching what an
+        # operator means when they reset a customer's traffic by hand. The
+        # WHERE re-checks the period in the database, so a concurrent clear or
+        # rollover is never overwritten from a stale read.
+        now = utcnow()
+        s.execute(
+            update(VpnUser)
+            .where(VpnUser.id == user.id,
+                   VpnUser.quota_period.isnot(None),
+                   VpnUser.quota_period != "")
+            .values(quota_last_reset=now, quota_reset_anchor=now)
+            .execution_options(synchronize_session=False)
+        )
         audit(s, "USAGE_RESET", f"{user.username} by {actor(admin, request)}", client_ip(request))
         _commit(s, missing="User not found")
         out = user.to_dict()
@@ -8343,7 +9676,7 @@ def api_user_qr(user_id: int, request: Request, admin: Admin = Depends(require_a
     if not qr_limiter.hit(f"qr|{ip}") or not qr_limiter.hit(f"qrt|{admin.id}"):
         raise HTTPException(status_code=429, detail="Too many QR requests, wait a moment")
     with db.s() as s:
-        user = _get_user_or_404(s, user_id)
+        user = _scoped_user_or_404(s, user_id, admin)
         token = parse_token(user.token)
     from config import SUBSCRIPTION_PATH as _SUB_PATH
 
@@ -8365,7 +9698,8 @@ def api_user_by_username(username: str, admin: Admin = Depends(require_admin)):
         raise HTTPException(status_code=400, detail="Invalid username")
     with db.s() as s:
         user = s.scalar(select(VpnUser).where(VpnUser.username == name))
-        if not user:
+        if not user or (admin.role == "reseller" and user.owner_admin_id != admin.id):
+            # Same answer for "missing" and "not mine" — no existence oracle.
             raise HTTPException(status_code=404, detail="User not found")
         return user.to_dict()
 
@@ -8439,7 +9773,7 @@ def api_user_config(user_id: int, admin: Admin = Depends(require_admin)):
     if not sensitive_limiter.hit(f"userconfig|{admin.id}"):
         raise HTTPException(status_code=429, detail="Too many attempts, wait a few minutes")
     with db.s() as s:
-        user = _get_user_or_404(s, user_id)
+        user = _scoped_user_or_404(s, user_id, admin)
         udict = user.to_full_dict()
     uname = udict["username"]
     # Header-safe filename even for legacy rows outside USERNAME_RE.
@@ -8805,6 +10139,16 @@ def _subscription_inner(token: str, request: Request):
         # via /api/users for the seller; the client just stops working.
         # device_limit stays ADVISORY (no reliable device counting without
         # client cooperation; shown in panel + Clash comment, never blocks).
+        # TASK 001-F: roll the periodic quota boundary BEFORE the gate, so a
+        # cycle that ended since the last fetch resets first and the customer
+        # is not left 404ing on a stale cycle.
+        try:
+            if _maybe_periodic_reset(s, user):
+                audit(s, "QUOTA_RESET",
+                      f"{user.username} periodic cycle rolled ({user.quota_period})", ip)
+                _commit(s)
+        except (TypeError, ValueError):
+            pass  # a hand-edited row degrades to no periodic logic, never a 500
         try:
             _vol = float(user.volume_gb or 0)
             _used = float(user.used_gb or 0)
@@ -8813,6 +10157,18 @@ def _subscription_inner(token: str, request: Request):
         # Epsilon-tolerant compare: binary float drift (29.9+0.1) must not
         # flip-flop against the rounded values the dashboard shows.
         if (_vol <= 0 or _used + 1e-9 >= _vol) and not dashboard_req:
+            raise HTTPException(status_code=404, detail="Not Found")
+        # TASK 001-F: the PERIODIC cap (when on) is an independent second
+        # gate — per-cycle volume, re-anchored by _maybe_periodic_reset. Same
+        # fail-closed 404 semantics, so the client simply stops working until
+        # the next cycle (or the operator raises the periodic cap).
+        try:
+            if (user.quota_period and user.quota_period_volume_gb
+                    and user.quota_reset_anchor is not None
+                    and _used + 1e-9 >= float(user.quota_period_volume_gb)
+                    and not dashboard_req):
+                raise HTTPException(status_code=404, detail="Not Found")
+        except (TypeError, ValueError):
             raise HTTPException(status_code=404, detail="Not Found")
         # Presence signal: every client poll refreshes "last seen" (throttled
         # to one write per minute). Advisory only: a failed write must never

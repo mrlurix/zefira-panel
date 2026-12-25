@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://mrlurix.github.io/zefira-panel/sitemap.xml

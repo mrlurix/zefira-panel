@@ -38,8 +38,14 @@ def checks(src):
     reset_sql = reset.group(1) if reset else ""
 
     # 2+3. the credential reaches the panel process, not just the suites
-    env_block = re.search(r"CHILD_ENV\s*=\s*dict\(([\s\S]*?)\n\)", src)
+    # CHILD_ENV is built by dict(...) or by test_isolation.subprocess_env(...)
+    # (TASK 003-P: the latter drops an inherited DATABASE_URL). Accept exactly
+    # those two constructors: anything else leaves env_src empty and fails.
+    env_block = re.search(
+        r"CHILD_ENV\s*=\s*(?:test_isolation\.subprocess_env|dict)\("
+        r"([\s\S]*?)\n\)", src)
     env_src = env_block.group(1) if env_block else ""
+    env_at = env_block.start() if env_block else -1
     popen = re.search(r"proc\s*=\s*subprocess\.Popen\(([\s\S]*?)\n\s*\)", src)
     popen_src = popen.group(1) if popen else ""
     # Read the call across its continuation lines: `env=CHILD_ENV` sits on the
@@ -59,8 +65,9 @@ def checks(src):
             "uvicorn" in popen_src,
         "the suite subprocess still gets it":
             suite_call is not None and "env=CHILD_ENV" in suite_call.group(0),
-        "ADMIN is defined before CHILD_ENV": src.find("ADMIN =") < src.find("CHILD_ENV = dict"),
-        "PASSWORD is defined before CHILD_ENV": src.find("PASSWORD =") < src.find("CHILD_ENV = dict"),
+        # env_at is -1 when the CHILD_ENV block was not understood: fail then.
+        "ADMIN is defined before CHILD_ENV": 0 <= src.find("ADMIN =") < env_at,
+        "PASSWORD is defined before CHILD_ENV": 0 <= src.find("PASSWORD =") < env_at,
     }
 
 

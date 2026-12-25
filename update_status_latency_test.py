@@ -32,18 +32,20 @@ import ast
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, r"C:\Users\mrlurix\AppData\Local\Temp\opencode")
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
+
+import test_isolation  # noqa: E402
 
 MAIN = os.path.join(ROOT, "main.py")
 SRC = io.open(MAIN, encoding="utf-8").read()
@@ -159,6 +161,25 @@ def body_of(name):
     return ""
 
 
+def _remove_workspace(path):
+    """rmtree that survives Windows read-only files (git objects, DB files).
+
+    A plain rmtree(ignore_errors=True) silently keeps the whole workspace when
+    one file is read-only, which is exactly what a `git init` in the workspace
+    creates.
+    """
+    def _retry(func, p, _exc):
+        try:
+            os.chmod(p, 0o700)
+            func(p)
+        except OSError:
+            pass
+    try:
+        shutil.rmtree(path, onexc=_retry)
+    except TypeError:          # Python < 3.12 has no onexc
+        shutil.rmtree(path, onerror=_retry)
+
+
 # --------------------------------------------------------------------------
 # Behaviour, against the real functions with the network replaced by a sleep.
 # --------------------------------------------------------------------------
@@ -272,7 +293,6 @@ check("the cache TTL is longer than the poller's interval, or every poll refetch
 # --------------------------------------------------------------------------
 print()
 print("  --- proving each check fails when its fix is removed ---")
-BACKUP = os.path.join(os.environ.get("TEMP", "."), "main_latency_backup.py")
 
 MUTATIONS = [
     ("the request path stops waiting on the network",
@@ -303,34 +323,51 @@ MUTATIONS = [
          "    rem = _update_remote_half(repo, branch, local, wait, force)")),
 ]
 
-with io.open(MAIN, encoding="utf-8", newline="") as fh:
-    original = fh.read()
-io.open(BACKUP, "w", encoding="utf-8", newline="").write(original)
-
+# TASK 003-R3: the mutations run against a disposable copy of the panel in a
+# temp workspace, never the real main.py. A crash can then only leave temp
+# files behind, and the next run always starts from the real source.
+REAL_MAIN = io.open(MAIN, encoding="utf-8", newline="").read()
+WS, _WS_INSTANCE = test_isolation.panel_workspace(
+    "zefira_latency_",
+    extra_files=("update_status_latency_test.py", "test_isolation.py"))
+# The child imports the workspace main.py, and _update_status shells out to
+# git for the local HEAD; without a checkout it reports "not a git checkout"
+# instead of exercising the guards. A throwaway repo with one empty commit
+# lives entirely inside the workspace.
+_git = shutil.which("git")
+if _git:
+    subprocess.run([_git, "init", "-q", WS], capture_output=True)
+    subprocess.run([_git, "-C", WS, "-c", "user.name=zefira-test",
+                    "-c", "user.email=test@zefira.invalid",
+                    "commit", "-q", "--allow-empty", "-m", "workspace"],
+                   capture_output=True)
+WS_MAIN = os.path.join(WS, "main.py")
+WS_SUITE = os.path.join(WS, "update_status_latency_test.py")
 try:
+    with io.open(WS_MAIN, encoding="utf-8", newline="") as fh:
+        original = fh.read()
     for label, token, fn in MUTATIONS:
         broken = fn(original)
         if broken == original:
             check("goes red without this fix: %s" % label, False,
                   "the mutation did not apply, so it proves nothing")
             continue
-        io.open(MAIN, "w", encoding="utf-8", newline="").write(broken)
+        io.open(WS_MAIN, "w", encoding="utf-8", newline="").write(broken)
         try:
-            r = subprocess.run([sys.executable, os.path.abspath(__file__)],
+            # The child runs the WORKSPACE copy, so its `import main` and its
+            # MAIN both resolve inside the workspace, never the real tree.
+            r = subprocess.run([sys.executable, WS_SUITE], cwd=WS,
                                capture_output=True, text=True, timeout=240,
-                               env=dict(os.environ, ZEFIRA_LATENCY_CHILD="1"))
+                               env=test_isolation.subprocess_env(
+                                   ZEFIRA_LATENCY_CHILD="1"))
             check("goes red without this fix: %s" % label, token in r.stdout,
                   "child said %r" % r.stdout.strip()[-160:])
         finally:
-            io.open(MAIN, "w", encoding="utf-8", newline="").write(original)
-    check("main.py restored byte-for-byte after mutation",
-          io.open(MAIN, encoding="utf-8", newline="").read() == original)
+            io.open(WS_MAIN, "w", encoding="utf-8", newline="").write(original)
+    check("the real main.py was never touched by the mutation",
+          io.open(MAIN, encoding="utf-8", newline="").read() == REAL_MAIN)
 finally:
-    io.open(MAIN, "w", encoding="utf-8", newline="").write(original)
-    try:
-        os.remove(BACKUP)
-    except OSError:
-        pass
+    _remove_workspace(WS)
 
 passed = sum(1 for _n, c in results if c)
 print()

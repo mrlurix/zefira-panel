@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-red.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-live-brightgreen)](https://mrlurix.github.io/zefira-panel/)
-[![Pentest](https://img.shields.io/badge/pentest-129%2F129-success)](https://github.com/mrlurix/zefira-panel/blob/main/attack_test.py)
+[![Pentest](https://img.shields.io/badge/pentest-132%2F132-success)](https://github.com/mrlurix/zefira-panel/blob/main/attack_test.py)
 
 > 🌐 **Языки:** [English](README.md) · [فارسی](README.fa.md) · [中文](README.zh.md) · **Русский**
 
@@ -34,13 +34,13 @@ curl -fsSL https://raw.githubusercontent.com/mrlurix/zefira-panel/main/install.s
 ```bash
 d="$(mktemp -d)"                       # приватный каталог, читаемый только вами
 curl -fsSL -o "$d/install.sh" \
-  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.66/install.sh
+  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.67/install.sh
 less "$d/install.sh"
 sudo bash "$d/install.sh"
 rm -rf "$d"
 ```
 
-> Оба способа работают. Однострочный вариант передаёт всё, что upstream отдаёт в этот момент, прямо в корневую оболочку, поэтому если вам важно, **какой** код выполняется от root, используйте второй: он попадает в каталог, который `mktemp` только что создал для вас (фиксированный `/tmp/zefira-inst` мог быть заранее создан другим локальным пользователем, а `mkdir -p` молча succeeds на каталоге, которым он не владеет), а тег `v1.15.66` фиксирует сам установщик.
+> Оба способа работают. Однострочный вариант передаёт всё, что upstream отдаёт в этот момент, прямо в корневую оболочку, поэтому если вам важно, **какой** код выполняется от root, используйте второй: он попадает в каталог, который `mktemp` только что создал для вас (фиксированный `/tmp/zefira-inst` мог быть заранее создан другим локальным пользователем, а `mkdir -p` молча succeeds на каталоге, которым он не владеет), а тег `v1.15.67` фиксирует сам установщик.
 >
 > Затем установщик клонирует исходники панели по тегу релиза, который идёт с ним. Если нужно жёстче — указать точный коммит:
 >
@@ -114,7 +114,11 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000 --no-server-header --no-
 ### Запуск тестов
 
 Эти наборы бьют по работающей панели снаружи. Запустите панель, затем выполняйте их по одному (перезапуская панель между наборами). Либо все сразу: `python run_all_tests.py admin YOURPASS`. Наборы не зависят от порядка и в конце возвращают панель к заводским настройкам.
-Всего 63 набора тестов: 18 онлайн (нужна работающая панель) и 45 статических (ничего не нужно).
+Всего 72 набора тестов: 22 онлайн (нужна работающая панель) и 50 статических (ничего не нужно).
+
+Запускайте на копии репозитория: раннер сбрасывает базу между наборами и не трогает реальный `instance/`, если явно не задан `ZEFIRA_ALLOW_REAL_INSTANCE_TESTS=1`.
+
+Живые наборы запускаются только при явно указанной целевой панели (аргумент URL или `ZEFIRA_LIVE_TARGET`); неявного значения по умолчанию нет.
 
 
 **Онлайн-наборы** — требуют работающей панели:
@@ -126,6 +130,10 @@ python feature_test.py       http://127.0.0.1:8000 admin YOURPASS  # покры�
 python attack_test.py        http://127.0.0.1:8000 admin YOURPASS  # живые атаки
 python attack_quota_test.py  http://127.0.0.1:8000 admin YOURPASS  # границы квот/схемы
 python attack_paths_test.py  http://127.0.0.1:8000 admin YOURPASS  # пути оператора
+python admin_rbac_test.py       http://127.0.0.1:8000 admin YOURPASS  # multi-admin + RBAC
+python user_groups_test.py http://127.0.0.1:8000 admin YOURPASS  # user groups
+python bulk_ops_test.py    http://127.0.0.1:8000 admin YOURPASS  # bulk user operations
+python periodic_quota_test.py http://127.0.0.1:8000 admin YOURPASS  # periodic quotas
 python frontend_bugs_test.py http://127.0.0.1:8000 admin YOURPASS  # регрессии фронтенда
 python panel_sections_test.py http://127.0.0.1:8000 admin YOURPASS  # разделы панели
 python security_audit_test.py http://127.0.0.1:8000 admin YOURPASS
@@ -186,6 +194,11 @@ python api_response_shapes_test.py                  # API reference matches real
 python logging_format_test.py                       # the log format, plain and JSON
 python key_loss_test.py                            # a missing master key cannot be silent
 python restore_report_test.py                       # the restore report says what was lost
+python restore_integrity_test.py                    # backup/restore keeps every exported field
+python periodic_quota_concurrency_test.py           # quota accounting under concurrency
+python reseller_group_isolation_test.py             # reseller group counters are scoped
+python group_protocol_isolation_test.py             # group protocol policy on moves
+python real_instance_guard_test.py                  # tests cannot write the real instance
 python mcp_client_ip_test.py                       # an MCP call is attributed to its caller
 python client_ip_test.py                            # who a request is counted as
 python mcp_tools_test.py                                 # the MCP tool table

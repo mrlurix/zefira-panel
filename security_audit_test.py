@@ -33,8 +33,11 @@ import urllib.request
 import uuid
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-ROOT = r"C:\Users\mrlurix\Desktop\laptop pro\zefira"
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8011"
+# The checkout this suite lives in - a disposable copy when run under
+# run_all_tests.py on a copy, so every local import stays inside it.
+ROOT = os.path.dirname(os.path.abspath(__file__))
+import test_isolation  # noqa: E402
+BASE = test_isolation.live_base()
 ADMIN = sys.argv[2] if len(sys.argv) > 2 else "admin"
 PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "YOUR_PASSWORD"
 AUTH = {"X-Requested-With": "XMLHttpRequest"}

@@ -36,6 +36,21 @@ try:
 except Exception:
     pass
 
+import test_isolation  # noqa: E402
+
+# TASK 003-F: the real forwarded call below runs against a THROWAWAY panel
+# copy; its database, token and audit rows live in WS, never in instance/.
+WS, INSTANCE = test_isolation.panel_workspace(
+    "zefira_mcpasgi_",
+    extra_files=("mcp_tools.py", "mcp_protocol.py", "mcp_exec.py",
+                 "mcp_server.py"))
+# The in-process ASGI app and the panel SUBPROCESS must use the same
+# database, or a token minted over HTTP is unknown to the in-process
+# executor (measured: every forwarded call answered 401 "Session expired").
+# The child gets subprocess_env(), which drops this variable, so both end up
+# on the workspace's own SQLite file.
+os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(INSTANCE, "zefira.db")
+
 from mcp_exec import AsgiExecutor, build_call, split_path_and_query
 import mcp_tools as T
 
@@ -226,7 +241,8 @@ BASE = "http://127.0.0.1:%d" % PORT
 proc = subprocess.Popen(
     [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
      "--port", str(PORT), "--no-server-header", "--no-proxy-headers"],
-    cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cwd=WS, env=test_isolation.subprocess_env(),
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(200):
         time.sleep(0.25)
@@ -250,7 +266,7 @@ try:
         with opener.open(req, timeout=30) as r:
             return json.loads(r.read())
 
-    cred = io.open(os.path.join(ROOT, "instance", "first-run-credentials.txt"),
+    cred = io.open(os.path.join(INSTANCE, "first-run-credentials.txt"),
                    encoding="utf-8", errors="replace").read()
     U = re.search(r"(?im)^\s*(?:username|user|admin)\s*[:=]\s*(\S+)",
                   cred).group(1)
@@ -329,6 +345,8 @@ finally:
         proc.wait(timeout=20)
     except Exception:
         proc.kill()
+    import shutil
+    shutil.rmtree(WS, ignore_errors=True)
 
 n = sum(1 for _k, v in ok if v)
 print()

@@ -59,16 +59,33 @@ class UserCreateIn(BaseModel):
     days: Optional[StrictInt] = Field(default=None, ge=1, le=3650)
     start_on_first_use: Optional[bool] = None
     device_limit: Optional[StrictInt] = Field(default=None, ge=1, le=1000)
+    # TASK 001-D: create the customer directly into a group. The group's
+    # DEFAULTS fill in any plan field the caller left out, and its
+    # allowed_protocols constrain what the caller may ask for.
+    group_id: Optional[StrictInt] = Field(default=None, ge=1, le=2**31 - 1)
+    # TASK 001-F: optional per-user periodic quota at create time.
+    quota_period: Optional[str] = Field(
+        default=None, pattern=r"^(daily|weekly|monthly|custom)\z")
+    quota_period_days: Optional[StrictInt] = Field(default=None, ge=1, le=365)
+    quota_period_volume_gb: Optional[float] = Field(default=None, ge=0.01, le=100000)
+
+    @model_validator(mode="after")
+    def _quota_fields(self):
+        if self.quota_period == "custom" and self.quota_period_days is None:
+            raise ValueError("quota_period=custom requires quota_period_days")
+        if self.quota_period and self.quota_period_volume_gb is None:
+            raise ValueError("quota_period requires quota_period_volume_gb")
+        return self
 
     @model_validator(mode="after")
     def _template_or_fields(self):
-        if self.template_id is None:
+        if self.template_id is None and self.group_id is None:
             missing = [n for n in ("protocols", "volume_gb", "days")
                        if getattr(self, n) is None]
             if missing:
                 raise ValueError(
                     "missing required field(s): " + ", ".join(missing)
-                    + " (or pass template_id)"
+                    + " (or pass template_id / group_id)"
                 )
         return self
 
@@ -110,6 +127,22 @@ class UserPatchIn(BaseModel):
     expires_at: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\z")
     note: Optional[str] = Field(default=None, max_length=200)
     device_limit: Optional[StrictInt] = Field(default=None, ge=-1, le=1000)
+    # TASK 001-D: group assignment. `group_id` moves the customer into a
+    # group; `clear_group` takes it out (a bare group_id: null cannot be
+    # distinguished from "absent" here, so the explicit flag does that).
+    group_id: Optional[StrictInt] = Field(default=None, ge=1, le=2**31 - 1)
+    clear_group: bool = False
+    # TASK 001-F: per-user periodic quota. quota_period "" (or "none")
+    # disables; clear handled via set_quota_period pattern.
+    set_quota_period: Optional[str] = Field(
+        default=None, pattern=r"^(daily|weekly|monthly|custom|none)\z")
+    set_quota_period_days: Optional[StrictInt] = Field(default=None, ge=1, le=365)
+    set_quota_period_volume_gb: Optional[float] = Field(default=None, ge=0.01, le=100000)
+
+    @field_validator("group_id", mode="before")
+    @classmethod
+    def _num_group(cls, v):
+        return _reject_bool_str(v) if v is not None else v
 
     @field_validator(
         "add_volume_gb", "add_used_gb", "set_volume_gb", "used_gb", "volume_gb", mode="before"
@@ -144,6 +177,10 @@ class UserPatchIn(BaseModel):
             ("device_limit", "set_device_limit"),
             ("days", "extend_days"),
         )
+        # clear_group is a bool flag (False is a real answer, like
+        # reset_used), so it cannot join the None-count above.
+        if self.clear_group and self.group_id is not None:
+            dupes.append("group_id")
         dupes = [
             g[0]
             for g in groups
@@ -175,8 +212,9 @@ class UserPatchIn(BaseModel):
                 "is_active", "extend_days", "days", "add_volume_gb", "add_used_gb",
                 "set_note", "set_volume_gb", "set_expires_at", "set_device_limit",
                 "used_gb", "volume_gb", "expires_at", "note", "device_limit",
+                "group_id", "set_quota_period", "set_quota_period_volume_gb",
             )
-        ) or self.reset_used
+        ) or self.reset_used or self.clear_group
 
 
 class UserResetIn(BaseModel):
@@ -296,6 +334,113 @@ class ChangePasswordIn(BaseModel):
 
     current_password: str = Field(min_length=8, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class AdminCreateIn(BaseModel):
+    """TASK 001-B: a new admin account. role is REQUIRED and must be one of
+    the fixed rbac.ROLES — a role string from the request is never accepted
+    unvalidated (it would be a privilege-escalation primitive)."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    username: str = Field(pattern=USERNAME_RE)
+    password: str = Field(min_length=10, max_length=128)
+    role: str = Field(pattern=r"^(owner|admin|reseller|support|viewer)\z")
+    # TASK 001-C: reseller allocation limits. Optional, stored only for a
+    # reseller role; NULL (omitted) = unlimited. The owner sets them — a
+    # reseller can never raise its own limits.
+    max_users: Optional[StrictInt] = Field(default=None, ge=0, le=100000)
+    max_total_volume_gb: Optional[float] = Field(default=None, ge=0, le=1000000)
+
+    @field_validator("password", mode="before")
+    @classmethod
+    def _strong(cls, v):
+        if isinstance(v, str) and not (len(v) >= 10 and re.search(r"[A-Za-z]", v)
+                                       and re.search(r"\d", v) and not re.search(r"\s", v)):
+            raise ValueError(
+                "password must be at least 10 characters and contain letters AND digits (no spaces)")
+        return v
+
+
+class AdminPatchIn(BaseModel):
+    """Enable/disable an admin or change its role. Passwords never flow here."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    role: Optional[str] = Field(default=None, pattern=r"^(owner|admin|reseller|support|viewer)\z")
+    # StrictBool: a real JSON true/false only — strings ("true") and 0/1 are
+    # rejected, unlike the permissive plain bool annotation.
+    is_active: Optional[StrictBool] = None
+    # TASK 001-C: reseller allocation limits (NULL = unlimited).
+    max_users: Optional[StrictInt] = Field(default=None, ge=0, le=100000)
+    max_total_volume_gb: Optional[float] = Field(default=None, ge=0, le=1000000)
+
+
+class AdminSetPasswordIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    new_password: str = Field(min_length=10, max_length=128)
+
+    @field_validator("new_password", mode="before")
+    @classmethod
+    def _strong(cls, v):
+        if isinstance(v, str) and not (len(v) >= 10 and re.search(r"[A-Za-z]", v)
+                                       and re.search(r"\d", v) and not re.search(r"\s", v)):
+            raise ValueError(
+                "password must be at least 10 characters and contain letters AND digits (no spaces)")
+        return v
+
+
+# ---- TASK 001-D: user groups ----------------------------------------------
+
+class GroupCreateIn(BaseModel):
+    """A group is a bucket of customers plus REUSABLE DEFAULTS. The name is
+    required; every other field is optional (an empty group is just a
+    label). Policies never retroactively rewrite the customers already in
+    the group."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: Optional[str] = Field(default=None, min_length=3, max_length=40,
+                                pattern=r"^[a-zA-Z0-9 _\-]+\z")
+    note: str = Field(default="", max_length=200)
+    default_protocols: Optional[List[Protocol]] = Field(default=None,
+                                                        min_length=1, max_length=11)
+    allowed_protocols: Optional[List[Protocol]] = Field(default=None,
+                                                        min_length=1, max_length=11)
+    default_volume_gb: Optional[float] = Field(default=None, ge=0.01, le=100000)
+    default_days: Optional[StrictInt] = Field(default=None, ge=1, le=3650)
+    default_device_limit: Optional[StrictInt] = Field(default=None, ge=1, le=1000)
+    allowed_node_ids: Optional[List[StrictInt]] = Field(default=None,
+                                                        max_length=100)
+    # TASK 001-F: group default periodic quota.
+    quota_period: Optional[str] = Field(default=None,
+                                        pattern=r"^(daily|weekly|monthly|custom|)\z")
+    quota_period_volume_gb: Optional[float] = Field(default=None, ge=0.01, le=100000)
+
+    @field_validator("default_volume_gb", mode="before")
+    @classmethod
+    def _num_volume(cls, v):
+        return _reject_bool_str(v) if v is not None else v
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _strip_note(cls, v):
+        if isinstance(v, str):
+            return "".join(ch for ch in v if ord(ch) >= 32 or ch in "\n\r\t")
+        return v
+
+    @field_validator("name", mode="after")
+    @classmethod
+    def _min_name(cls, v):
+        # The pattern allows 1 char, but a group name that short is a typo
+        # magnet; mirror the panel's own 3-char username floor.
+        if v is not None and len(v) < 3:
+            raise ValueError("group name must be at least 3 characters")
+        return v
+
+
+class GroupPatchIn(GroupCreateIn):
+    """PATCH semantics: every field optional, absent = unchanged. The
+    name keeps its uniqueness check in the endpoint."""
+    pass
 
 
 HEX_COLOR_RE = r"^(?:|#[0-9a-fA-F]{6})\z"
@@ -878,8 +1023,21 @@ class RestoreUserIn(BaseModel):
     expires_at: Optional[str] = None
     last_fetch_at: Optional[str] = None
     last_fetch_ip: Optional[str] = Field(default=None, max_length=64)
+    # TASK 001-C/D/F state. Every field is optional with a legacy default, so
+    # a v9 backup (which has none of them) validates exactly as it did before.
+    # owner_admin_id/group_id are SOURCE ids: main.py resolves them through
+    # the backup's admin usernames and group names, never by raw id.
+    owner_admin_id: Optional[StrictInt] = Field(default=None, ge=1, le=2**31 - 1)
+    group_id: Optional[StrictInt] = Field(default=None, ge=1, le=2**31 - 1)
+    total_used_gb: float = Field(default=0, ge=0, le=1000000)
+    quota_period: str = Field(default="", max_length=12)
+    quota_period_days: Optional[StrictInt] = Field(default=None, ge=1, le=365)
+    quota_reset_anchor: Optional[str] = None
+    quota_last_reset: Optional[str] = None
+    quota_period_volume_gb: Optional[float] = Field(default=None, ge=0.01, le=100000)
 
-    @field_validator("volume_gb", "used_gb", mode="before")
+    @field_validator("volume_gb", "used_gb", "total_used_gb",
+                     "quota_period_volume_gb", mode="before")
     @classmethod
     def _num_restore(cls, v):
         return _reject_bool_str(v)
@@ -938,6 +1096,13 @@ class RestoreIn(RestoreConfirmIn):
     # customer in the file. Rows are validated per-row inside the restore
     # transaction and the bad ones are skipped + counted.
     users: List[dict] = Field(max_length=10000)
+    # Backup format version written by the exporter (a v9 file predates the
+    # field). A version NEWER than this panel understands is refused whole
+    # rather than half-imported - the old panel cannot know what it is missing.
+    version: Optional[StrictInt] = Field(default=None, ge=0, le=1000000)
+    # TASK 001-D: the group table the users' group_id values point into.
+    # Raw dicts for the same per-row reason as `users`.
+    user_groups: Optional[List[dict]] = Field(default=None, max_length=1000)
     # Raw dicts for the same reason as `users`: one admin row with a foreign
     # hash must be skipped, not 422 the whole restore.
     admins: Optional[List[dict]] = Field(default=None, max_length=50)
@@ -981,3 +1146,73 @@ class McpSettingsIn(BaseModel):
     enabled: Optional[StrictBool] = None
     http_enabled: Optional[StrictBool] = None
     max_calls_per_min: Optional[StrictInt] = Field(default=None, ge=1, le=600)
+
+
+# ---- TASK 001-E: bulk user operations --------------------------------------
+
+BulkOp = Literal[
+    "enable", "disable", "extend_days", "add_volume_gb", "set_group",
+    "clear_group", "set_device_limit",
+]
+
+
+class BulkUsersIn(BaseModel):
+    """One bulk operation over an EXPLICIT list of user ids.
+
+    A server-side filter ("all users in group X") is deliberately absent:
+    the caller must list the exact ids, and the response reports how many
+    matched rows exist — so the operator always sees the scope of effect
+    before anything is applied. Every op is idempotent-ish by design:
+    re-running it re-applies the same absolute/relative change, and the
+    response reports identical results, so a retried batch cannot double a
+    relative delta invisibly (the per-user result names every change).
+    """
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    op: BulkOp
+    user_ids: List[StrictInt] = Field(min_length=1, max_length=2000)
+    # Operation payloads (validated per-op by the endpoint):
+    extend_days: Optional[StrictInt] = Field(default=None, ge=1, le=3650)
+    add_volume_gb: Optional[float] = Field(default=None, ge=0.01, le=100000)
+    set_group_id: Optional[StrictInt] = Field(default=None, ge=1, le=2**31 - 1)
+    clear_group: bool = False
+    set_device_limit: Optional[StrictInt] = Field(default=None, ge=0, le=1000)
+
+    @field_validator("add_volume_gb", mode="before")
+    @classmethod
+    def _num_volume(cls, v):
+        return _reject_bool_str(v) if v is not None else v
+
+    @field_validator("user_ids", mode="before")
+    @classmethod
+    def _dedupe_ids(cls, v):
+        # Preserve order, drop duplicates: a repeated id in the list must not
+        # apply the same delta twice (the classic bulk double-apply bug).
+        if isinstance(v, list):
+            seen, out = set(), []
+            for x in v:
+                if x not in seen:
+                    seen.add(x)
+                    out.append(x)
+            return out
+        return v
+
+    @model_validator(mode="after")
+    def _op_payload(self):
+        pairs = {
+            "enable": (),
+            "disable": (),
+            "extend_days": (("extend_days",),),
+            "add_volume_gb": (("add_volume_gb",),),
+            "set_group": (("set_group_id",),),
+            "clear_group": (("clear_group",),),
+            "set_device_limit": (("set_device_limit",),),
+        }
+        needed = pairs.get(self.op, ())
+        missing = [n for group in needed for n in group if getattr(self, n) is None]
+        if missing:
+            raise ValueError(
+                "op %r requires: %s" % (self.op, ", ".join(missing)))
+        if self.op == "set_group" and self.clear_group:
+            raise ValueError("set_group and clear_group are mutually exclusive")
+        return self

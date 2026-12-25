@@ -38,12 +38,18 @@ Exit codes are load-bearing:
   1  a check failed - the server is wrong
   2  the environment could not be prepared - nothing was proven EITHER way, and
      a suite that cannot run must never be reported as a pass
+
+The panel it drives is a THROWAWAY COPY in the system temp directory,
+guarded by test_isolation.py: its database, API tokens, MCP switches and
+audit rows live there, and the workspace is removed afterwards. The
+repository's own instance/ is never the panel's data directory.
 """
 
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -57,6 +63,8 @@ try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
+
+import test_isolation  # noqa: E402
 
 SDK_VERSION = "2.3.0"
 # The versions ClientSession.initialize() will accept an answer from. It sends
@@ -92,7 +100,30 @@ def bail_environment(why, detail=""):
     sys.exit(2)
 
 
-def sdk_run(argv, timeout, why):
+# TASK 003-E: the panel this suite drives runs in a THROWAWAY COPY, never the
+# repository itself. Before this, uvicorn was started with cwd=ROOT, so it
+# used the operator's real instance/: the probe minted and deleted API tokens
+# there, toggled the MCP switches and wrote audit rows. Now every file the
+# panel may write lives under WS, and test_isolation refuses the run if that
+# ever resolves back to real data.
+try:
+    WS = test_isolation.temporary_workspace("zefira_mcpconf_")
+    INSTANCE = os.path.join(WS, "instance")
+    test_isolation.check_writable_path(INSTANCE, "panel instance")
+except test_isolation.RealInstanceAccessError as exc:
+    bail_environment("the test workspace is not isolated", str(exc))
+_PANEL_FILES = ("main.py", "config.py", "database.py", "security.py",
+                "rbac.py", "protocols.py", "schemas.py", "VERSION",
+                "mcp_tools.py", "mcp_protocol.py", "mcp_exec.py",
+                "mcp_server.py")
+for _name in _PANEL_FILES:
+    shutil.copy2(os.path.join(ROOT, _name), os.path.join(WS, _name))
+for _name in ("templates", "static"):
+    shutil.copytree(os.path.join(ROOT, _name), os.path.join(WS, _name),
+                    dirs_exist_ok=True)
+
+
+def sdk_run(argv, timeout, why, cwd=None):
     """Run something in the SDK venv, or exit 2 explaining why it could not.
 
     Without this, a venv that exists but cannot execute raises OSError straight
@@ -104,7 +135,7 @@ def sdk_run(argv, timeout, why):
     try:
         return subprocess.run(argv, capture_output=True, text=True,
                               timeout=timeout, encoding="utf-8",
-                              errors="replace")
+                              errors="replace", cwd=cwd)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         bail_environment(why, "%s: %s" % (type(exc).__name__, exc))
 
@@ -145,6 +176,11 @@ check("and it lives outside the repository, so the panel installs nothing new",
 r = sdk_run([PANEL_PY, "-c", "import mcp"], 300,
             "the panel interpreter could not be launched")
 check("the panel's own runtime still has no mcp in it", r.returncode != 0)
+
+check("the panel under test runs in an isolated temporary workspace",
+      os.path.isfile(os.path.join(WS, "main.py"))
+      and os.path.abspath(WS).startswith(os.path.abspath(TMP))
+      and not os.path.abspath(WS).startswith(os.path.abspath(ROOT)), WS)
 
 req = io.open(os.path.join(ROOT, "requirements.txt"), encoding="utf-8",
               newline="").read()
@@ -247,8 +283,12 @@ def run_probe(stdio, argv, label):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     io.open(path, "w", encoding="utf-8", newline="\n").write(
         probe_source(stdio))
+    # cwd=WS: the stdio transport launches mcp_server.py as a child and that
+    # child inherits this directory. Keeping it the workspace (not the repo)
+    # means nothing can fall back to the real instance by relative path.
     r = sdk_run([SDK_PY, path] + list(argv), 600,
-                "the SDK could not be launched for the %s probe" % label)
+                "the SDK could not be launched for the %s probe" % label,
+                cwd=WS)
     out = r.stdout or ""
     m = re.search(r"@@JSON@@(.*)", out, re.S)
     if not m:
@@ -292,7 +332,7 @@ print("== 2. both transports, driven by the SDK ==")
 proc = subprocess.Popen(
     [PANEL_PY, "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
      "--port", str(PORT), "--no-server-header", "--no-proxy-headers"],
-    cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cwd=WS, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     up = False
     for _ in range(280):
@@ -335,8 +375,15 @@ try:
                 return e.code, raw.decode("utf-8", "replace")
 
     CSRF = {"X-Requested-With": "XMLHttpRequest"}
-    cred = io.open(os.path.join(ROOT, "instance", "first-run-credentials.txt"),
-                   encoding="utf-8", errors="replace").read()
+    cred_path = os.path.join(INSTANCE, "first-run-credentials.txt")
+    if not os.path.exists(cred_path):
+        bail_environment("the workspace panel wrote no first-run credentials",
+                         cred_path)
+    check("its database is the workspace copy, not the repository's instance",
+          os.path.exists(os.path.join(INSTANCE, "zefira.db"))
+          and os.path.realpath(INSTANCE)
+          != os.path.realpath(os.path.join(ROOT, "instance")))
+    cred = io.open(cred_path, encoding="utf-8", errors="replace").read()
     U = re.search(r"(?im)^\s*(?:username|user|admin)\s*[:=]\s*(\S+)",
                   cred).group(1)
     P = re.search(r"(?im)^\s*(?:password|pass)\s*[:=]\s*(\S+)",
@@ -361,7 +408,7 @@ try:
 
     print()
     print("  -- transport 1: stdio --")
-    got, err = run_probe(True, [PANEL_PY, os.path.join(ROOT, "mcp_server.py"),
+    got, err = run_probe(True, [PANEL_PY, os.path.join(WS, "mcp_server.py"),
                                 BASE, tok], "stdio")
     if got is None:
         bail_environment("the SDK could not drive the stdio transport", err)
@@ -401,6 +448,11 @@ finally:
         proc.wait(timeout=25)
     except Exception:
         proc.kill()
+    # TASK 003-E: the workspace holds a throwaway instance (DB, key,
+    # credentials). Remove it like every other temp resource this repo's
+    # suites create; a bail before this point leaves it behind, exactly as
+    # the other static suites do.
+    shutil.rmtree(WS, ignore_errors=True)
 
 n = sum(1 for _k, v in ok if v)
 print()

@@ -15,6 +15,7 @@ Usage: python panel_sections_test.py http://127.0.0.1:8011 admin PASSWORD
 """
 import io
 import json
+import os
 import re
 import socket
 import sys
@@ -26,12 +27,15 @@ from datetime import datetime, timedelta, timezone
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-ROOT = r"C:\Users\mrlurix\Desktop\laptop pro\zefira"
+# The checkout this suite lives in - a disposable copy when run under
+# run_all_tests.py on a copy, so the template read stays inside it.
+ROOT = os.path.dirname(os.path.abspath(__file__))
 # Read once: the checks below count the sections the sidebar actually has
 # instead of hardcoding a number that goes stale every time one is added.
 PANEL_HTML = io.open(ROOT + r"\templates\panel.html", encoding="utf-8").read()
 
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8011"
+import test_isolation  # noqa: E402
+BASE = test_isolation.live_base()
 ADMIN = sys.argv[2] if len(sys.argv) > 2 else "admin"
 PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "YOUR_PASSWORD"
 

@@ -24,7 +24,10 @@ import sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+import test_isolation  # noqa: E402
+# OFFLINE by default (static at-rest checks); the live part runs only when a
+# target panel is named explicitly.
+BASE = test_isolation.live_base(required=False)
 ADMIN = sys.argv[2] if len(sys.argv) > 2 else "admin"
 PASSWORD = sys.argv[3] if len(sys.argv) > 3 else "YOUR_PASSWORD"
 AUTH = {}
@@ -75,6 +78,9 @@ def _absorb(headers):
 
 
 def login():
+    if not BASE:
+        print("no live target given - skipping the live probes")
+        return False
     st, _b = req("POST", "/api/login", {"username": ADMIN, "password": PASSWORD},
                  auth=False)
     if st != 200:

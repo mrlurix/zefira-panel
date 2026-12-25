@@ -276,6 +276,17 @@ function volumeCell(u) {
   bar.appendChild(fill);
   wrap.appendChild(label);
   wrap.appendChild(bar);
+  // TASK 001-F: show the periodic cap next to the cycle meter, so the
+  // operator can tell a user blocked by the per-period cap from one
+  // blocked by the total volume.
+  if (u.quota_period) {
+    const cap = Number(u.quota_period_volume_gb);
+    const p = badge(
+      `${t("quota." + u.quota_period) || u.quota_period}` +
+      (Number.isFinite(cap) ? ` ${cap.toFixed(1)}G` : ""), "proto");
+    p.title = t("quota.periodLabel");
+    wrap.appendChild(p);
+  }
   return wrap;
 }
 
@@ -369,7 +380,11 @@ function userRow(u) {
   delBtn.dataset.act = "del";
   delBtn.dataset.id = u.id;
   delBtn.dataset.name = u.username;
-  act.append(editBtn, qrBtn, copyBtn, dlBtn, toggleBtn, resetBtn, delBtn);
+  // TASK 001-C: reseller row actions split — edit/pause are theirs, delete
+  // and the reset family stay owner/admin.
+  if (canWriteUsers()) act.append(editBtn, toggleBtn);
+  if (canManageUsers()) act.append(resetBtn, delBtn);
+  act.append(qrBtn, copyBtn, dlBtn);
 
   tr.append(st, unTd, note, vol, exp, act);
   return tr;
@@ -409,7 +424,13 @@ async function loadUsers(q = "") {
   // table with stale rows for a superseded query.
   const my = ++usersSeq;
   try {
-    const data = await api("/api/users?q=" + encodeURIComponent(q));
+    const data = await api("/api/users?q=" + encodeURIComponent(q)
+    + ((function () {
+        const f = $("#group-filter");
+        // "" = no filter; "0" = ungrouped; otherwise the group id.
+        if (f && f.value !== "") return "&group_id=" + encodeURIComponent(f.value);
+        return "";
+      })()));
     if (my !== usersSeq) return;
     USERS_CACHE = data.items;
     // Remember what the cache holds: the CSV export and the "latest users"
@@ -466,7 +487,9 @@ function renderRecent(items) {
 
 async function loadStats() {
   try {
-    const s = await api("/api/stats");
+    // TASK 001-C: a reseller's dashboard reads its OWN aggregate — global
+    // /api/stats is owner/admin/support territory.
+    const s = await api(isReseller() ? "/api/my/stats" : "/api/stats");
     $("#s-total").textContent = numFmt.format(s.total_users);
     $("#s-active").textContent = numFmt.format(s.active_users);
     $("#s-expired").textContent = numFmt.format(s.expired_users);
@@ -500,6 +523,57 @@ function setBar(barSel, valSel, pct) {
   $(valSel).textContent = pct + "%";
 }
 
+// ---- TASK 001-B: role state + visibility gating ---------------------------
+// /api/me tells the UI who is signed in and with what role. The UI uses the
+// role only to DECIDE WHAT TO SHOW: every capability is enforced by the
+// backend (rbac.py), and hiding a button here is convenience, never security.
+let ME = { username: "", role: "", is_active: true };
+const isOwner = () => ME.role === "owner";
+const isAdmin = () => ME.role === "owner" || ME.role === "admin";
+const isReseller = () => ME.role === "reseller";
+// TASK 001-C: resellers create and edit their OWN customers (ownership is
+// enforced server-side); usage-counter writes, deletes and resets stay
+// owner/admin. Export stays owner/admin too.
+const canWriteUsers = () => isAdmin() || isReseller();
+const canManageUsers = () => isAdmin();
+const canExportUsers = () => isAdmin();
+const canReadTemplates = () => isAdmin() || isReseller() || ME.role === "support";
+
+// Which roles may OPEN each sidebar section. A role not listed gets the
+// button hidden (and the section element too, so a data-goto link cannot
+// reveal it). dashboard is for everyone, including a role with no caps.
+const SECTION_ROLES = {
+  users: ["owner", "admin", "support", "viewer", "reseller"],
+  inbounds: ["owner", "admin"], tunnels: ["owner", "admin"],
+  nodes: ["owner", "admin"], reality: ["owner", "admin"],
+  blocker: ["owner", "admin"],
+  update: ["owner"], customize: ["owner"], api: ["owner"],
+  mcp: ["owner"], telegram: ["owner"], settings: ["owner"],
+};
+function roleAllowsSection(id) {
+  const allowed = SECTION_ROLES[id];
+  return !allowed || allowed.includes(ME.role);
+}
+function applyRoleVisibility(role) {
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    const allowed = SECTION_ROLES[btn.dataset.section];
+    if (allowed && !allowed.includes(role)) {
+      btn.classList.add("hidden");
+      const sec = document.getElementById("section-" + btn.dataset.section);
+      if (sec) sec.classList.add("hidden");
+    }
+  });
+  // The users toolbar hides what the role cannot do instead of letting every
+  // click answer 403.
+  const addBtn = $("#add-user-btn"), exportBtn = $("#export-csv-btn");
+  if (addBtn && !canWriteUsers()) addBtn.classList.add("hidden");
+  if (exportBtn && !canExportUsers()) exportBtn.classList.add("hidden");
+  // TASK 001-D: the groups card is visible to anyone who creates customers,
+  // but only owner/admin may manage groups.
+  const gbar = $("#groups-manage-bar");
+  if (gbar && !isAdmin()) gbar.classList.add("hidden");
+}
+
 document.querySelectorAll(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
@@ -520,6 +594,7 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
       // showing the old text while the table (and the CSV export built from
       // the same cache, and the Dashboard "latest users" card) held every row.
       loadUsers($("#search") ? $("#search").value.trim() : "");
+      if (canReadTemplates() || isReseller()) loadGroups();
     }
     // Anti-Censorship saves through the same #srv-form payload, so its fields
     // must be loaded even when Settings was never opened (blank ports parsed
@@ -535,6 +610,7 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
     if (btn.dataset.section === "blocker") loadBlocklist();
     if (btn.dataset.section === "api") loadApiDev();
     if (btn.dataset.section === "mcp") loadMcp();
+    if (btn.dataset.section === "settings" && isOwner()) loadAdmins();
   });
 });
 document.querySelectorAll("[data-goto]").forEach((el) => {
@@ -612,18 +688,38 @@ bind("#add-user-form", "submit", async (e) => {
     return;
   }
   const devVal = numInput(f.device_limit.value);
+  const body = {
+    username: f.username.value.trim(),
+    protocols: protos,
+    volume_gb: volVal,
+    days: daysVal,
+    note: f.note.value.trim(),
+    start_on_first_use: $("#sofu-check").checked,
+    device_limit: Number.isFinite(devVal) && devVal >= 1 ? devVal : null
+  };
+  // TASK 001-D: create straight into a group when one is chosen; its
+  // defaults already applied on the server for any blank field.
+  const gsel = $("#user-group-sel");
+  if (gsel && gsel.value) body.group_id = Number(gsel.value);
+  // TASK 001-F: optional periodic quota. The server validates the same
+  // combination (custom needs days, any period needs a volume); doing it
+  // here too keeps the operator from waiting on a round trip for a typo.
+  const qp = $("#user-quota-period").value;
+  if (qp) {
+    const qv = numInput($("#user-quota-volume").value);
+    if (!Number.isFinite(qv) || qv <= 0) { toast(t("quota.needVolume"), false); releaseSubmit(f); return; }
+    body.quota_period = qp;
+    body.quota_period_volume_gb = qv;
+    if (qp === "custom") {
+      const qd = numInput($("#user-quota-days").value);
+      if (!Number.isInteger(qd) || qd < 1) { toast(t("quota.needDays"), false); releaseSubmit(f); return; }
+      body.quota_period_days = qd;
+    }
+  }
   try {
     await api("/api/users", {
       method: "POST",
-      body: {
-        username: f.username.value.trim(),
-        protocols: protos,
-        volume_gb: volVal,
-        days: daysVal,
-        note: f.note.value.trim(),
-        start_on_first_use: $("#sofu-check").checked,
-        device_limit: Number.isFinite(devVal) && devVal >= 1 ? devVal : null
-      }
+      body: body
     });
     // The modal was closed/reopened while this request was in flight:
     // resetting and closing it now would destroy the operator's new input.
@@ -631,6 +727,7 @@ bind("#add-user-form", "submit", async (e) => {
     f.reset();
     f.querySelector('input[value="vless"]').checked = true;
     f.volume.value = 30; f.days.value = 30;
+    syncQuotaDays("#user-quota-period", "#user-quota-days-wrap");
     overlay.classList.add("hidden");
     toast(t("msg.userCreated", {n: protos.length}));
     loadUsers($("#search").value.trim());
@@ -788,6 +885,23 @@ bind("#users-table", "click", async (e) => {
       f.expires.value = u.pending_start ? "" : utcToLocalInput(u.expires_at);
       f.device_limit.value = u.device_limit || "";
       f.reset_used.checked = false;
+      // TASK 001-D: remember the original group so the submit can tell
+      // "unchanged" (send nothing) from "cleared" (send clear_group).
+      const egsel = $("#edit-group-sel");
+      if (egsel) {
+        egsel.value = u.group_id ? String(u.group_id) : "";
+        egsel.dataset.orig = egsel.value;
+      }
+      // TASK 001-F: a fresh edit session starts at "No change" for the
+      // periodic quota (prefilling the CURRENT period would silently
+      // re-anchor the cycle on every save).
+      $("#edit-quota-period").value = "";
+      $("#edit-quota-days").value = "";
+      $("#edit-quota-volume").value = "";
+      $("#edit-quota-volume").placeholder = u.quota_period
+        ? `${u.quota_period}${u.quota_period_days ? " " + u.quota_period_days + "d" : ""} · ${u.quota_period_volume_gb} GB`
+        : t("quota.volumePh");
+      syncQuotaDays("#edit-quota-period", "#edit-quota-days-wrap");
       f.dataset.uid = id;
       // A new edit session: cancel any submit still in flight for the
       // previous one. Uses its OWN counter - sharing one with the Add dialog
@@ -1069,6 +1183,14 @@ function applyMenuLayout(layout) {
     b.classList.toggle("hidden", hide);
     const sec = document.getElementById("section-" + id);
     if (sec) sec.classList.toggle("hidden", hide);
+    // TASK 001-B: role gating overrides the saved layout. Checked after the
+    // layout toggle so a stale "visible" entry cannot re-show a section the
+    // signed-in role may not open. Guarded because this checker extracts
+    // applyMenuLayout alone, without the role helpers in scope.
+    if (typeof roleAllowsSection === "function" && !roleAllowsSection(id)) {
+      b.classList.add("hidden");
+      if (sec) sec.classList.add("hidden");
+    }
   }
 }
 function layoutRow(label, locked, hidden, onUp, onDown, onEye) {
@@ -2150,6 +2272,38 @@ bind("#edit-user-form", "submit", async (e) => {
     body.set_device_limit = dv >= 1 ? dv : 0;
   }
   if (f.reset_used.checked) body.reset_used = true;
+  // TASK 001-D: group assignment from the edit dialog. Choosing "No group"
+  // on a customer that HAD a group sends clear_group; choosing the same
+  // group sends nothing (the 422 no-op guard would refuse both fields).
+  const egsel = $("#edit-group-sel");
+  if (egsel && egsel.dataset.orig !== undefined) {
+    if (egsel.value === "" && egsel.dataset.orig !== "") {
+      body.clear_group = true;
+    } else if (egsel.value !== "" && egsel.value !== egsel.dataset.orig) {
+      body.group_id = Number(egsel.value);
+    }
+  }
+  // TASK 001-F: periodic quota edit. "" = leave untouched; "none" clears;
+  // anything else (re)anchors the cycle now, matching the API semantics.
+  const eqp = $("#edit-quota-period").value;
+  if (eqp) {
+    body.set_quota_period = eqp;
+    if (eqp !== "none") {
+      if (eqp === "custom") {
+        const qd = numInput($("#edit-quota-days").value);
+        if (!Number.isInteger(qd) || qd < 1) { toast(t("quota.needDays"), false); releaseSubmit(f); return; }
+        body.set_quota_period_days = qd;
+      }
+      const qvRaw = $("#edit-quota-volume").value.trim();
+      if (qvRaw !== "") {
+        const qv = numInput(qvRaw);
+        if (!Number.isFinite(qv) || qv <= 0) { toast(t("msg.badNumbers"), false); releaseSubmit(f); return; }
+        body.set_quota_period_volume_gb = qv;
+      }
+    }
+  } else if ($("#edit-quota-volume").value.trim() !== "" || $("#edit-quota-days").value.trim() !== "") {
+    toast(t("quota.needPeriod"), false); releaseSubmit(f); return;
+  }
   if (!Object.keys(body).length) { toast(t("msg.nothingChanged"), false); releaseSubmit(f); return; }
   try {
     await api("/api/users/" + f.dataset.uid, { method: "PATCH", body });
@@ -2160,6 +2314,14 @@ bind("#edit-user-form", "submit", async (e) => {
   } catch (err) { if (err.message !== "auth") toast(err.message, false); }
   finally { releaseSubmit(f); }
 });
+
+// TASK 001-F: the "days" input only matters for a custom period.
+function syncQuotaDays(selId, wrapId) {
+  const sel = $(selId), wrap = $(wrapId);
+  if (sel && wrap) wrap.classList.toggle("hidden", sel.value !== "custom");
+}
+bind("#user-quota-period", "change", () => syncQuotaDays("#user-quota-period", "#user-quota-days-wrap"));
+bind("#edit-quota-period", "change", () => syncQuotaDays("#edit-quota-period", "#edit-quota-days-wrap"));
 
 // ---- Panel update ----
 let updatePoll = null;
@@ -3431,12 +3593,440 @@ bind("#audit-filter", "change", () => {
   renderAuditList(ul, auditRows);
 });
 
+// ---- TASK 001-B: admin management UI (owner only) --------------------------
+let ADMINS_CACHE = [];
+async function loadAdmins() {
+  const tbody = $("#admins-tbody");
+  if (!tbody) return;
+  try {
+    ADMINS_CACHE = await api("/api/admins");
+  } catch (err) {
+    if (err && err.message !== "auth") toast(err.message, false);
+    return;
+  }
+  tbody.textContent = "";
+  $("#admins-empty").classList.toggle("hidden", ADMINS_CACHE.length > 0);
+  for (const a of ADMINS_CACHE) {
+    const tr = document.createElement("tr");
+    const nameTd = document.createElement("td");
+    const strong = document.createElement("strong");
+    strong.textContent = a.username;
+    nameTd.appendChild(strong);
+    if (a.username === ME.username) {
+      const you = document.createElement("span");
+      you.className = "badge ok";
+      you.textContent = t("admins.you");
+      you.style.marginInlineStart = "6px";
+      nameTd.appendChild(you);
+    }
+    const roleTd = document.createElement("td");
+    const roleSel = document.createElement("select");
+    for (const r of ["owner", "admin", "reseller", "support", "viewer"]) {
+      const o = document.createElement("option");
+      o.value = r; o.textContent = t("role." + r);
+      if (r === a.role) o.selected = true;
+      roleSel.appendChild(o);
+    }
+    roleSel.dataset.act = "role"; roleSel.dataset.id = a.id;
+    roleSel.dataset.orig = a.role;
+    roleTd.appendChild(roleSel);
+    const limTd = document.createElement("td");
+    limTd.dataset.act = "limits";
+    limTd.dataset.id = a.id;
+    limTd.dataset.mu = a.max_users == null ? "" : String(a.max_users);
+    limTd.dataset.mv = a.max_total_volume_gb == null ? "" : String(a.max_total_volume_gb);
+    const limTxt = document.createElement("small");
+    limTxt.textContent = a.role === "reseller"
+      ? ((a.max_users == null ? t("admins.unlimited") : String(a.max_users))
+         + " / "
+         + (a.max_total_volume_gb == null ? t("admins.unlimited") : (a.max_total_volume_gb + " GB")))
+      : "\u2014";
+    limTd.appendChild(limTxt);
+    // Only an owner edits limits, and only a reseller row has meaningful ones.
+    if (isOwner() && a.role === "reseller") {
+      const limBtn = iconBtn(t("admins.editLimits"), ICONS.edit, "accent");
+      limBtn.dataset.act = "adm-limits";
+      limBtn.dataset.id = a.id;
+      limBtn.dataset.name = a.username;
+      limTd.appendChild(limBtn);
+    }
+    const stTd = document.createElement("td");
+    const on = !!a.is_active;
+    stTd.appendChild(badge(on ? t("admins.active") : t("admins.disabled"),
+                          on ? "ok" : "off"));
+    const loginTd = document.createElement("td");
+    if (a.last_login_at) {
+      const d = new Date(a.last_login_at);
+      loginTd.textContent = isNaN(d.getTime()) ? "\u2014" : dateFmt.format(d);
+    } else {
+      loginTd.textContent = "\u2014";
+    }
+    const actTd = document.createElement("td");
+    const toggleBtn = iconBtn(
+      on ? t("admins.disable") : t("admins.enable"),
+      on ? ICONS.toggleOff : ICONS.toggleOn,
+      on ? "warn" : "good");
+    toggleBtn.dataset.act = "adm-toggle"; toggleBtn.dataset.id = a.id;
+    toggleBtn.dataset.on = on ? "1" : "0";
+    toggleBtn.dataset.name = a.username;
+    const pwBtn = iconBtn(t("admins.resetPwBtn"), ICONS.edit, "accent");
+    pwBtn.dataset.act = "adm-pw"; pwBtn.dataset.id = a.id;
+    pwBtn.dataset.name = a.username;
+    actTd.append(toggleBtn, pwBtn);
+    tr.append(nameTd, roleTd, limTd, stTd, loginTd, actTd);
+    tbody.appendChild(tr);
+  }
+}
+
+bind("#add-admin-btn", "click", () => {
+  const f = $("#add-admin-form");
+  if (f) f.reset();
+  const lf = $("#reseller-limit-fields");
+  if (lf) lf.classList.add("hidden");
+  $("#admin-modal").classList.remove("hidden");
+});
+// TASK 001-C: the allocation fields only make sense for a reseller row.
+bind("#admin-role-sel", "change", (e) => {
+  const lf = $("#reseller-limit-fields");
+  if (lf) lf.classList.toggle("hidden", e.target.value !== "reseller");
+});
+const closeAdminModal = () => $("#admin-modal").classList.add("hidden");
+bind("#admin-modal-close", "click", closeAdminModal);
+bind("#admin-modal", "click", (e) => { if (e.target === e.currentTarget) closeAdminModal(); });
+bind("#admins-refresh", "click", loadAdmins);
+
+guardSubmit($("#add-admin-form"));
+bind("#add-admin-form", "submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button[type="submit"]');
+  const body = {
+    username: f.username.value.trim(),
+    password: f.password.value,
+    role: f.role.value,
+  };
+  if (f.role.value === "reseller") {
+    const mu = numInput(f.max_users.value);
+    const mv = numInput(f.max_total_volume_gb.value);
+    if (mu !== null && (mu < 0 || !Number.isFinite(mu))) { toast(t("msg.badNumbers"), false); return; }
+    if (mv !== null && (mv < 0 || !Number.isFinite(mv))) { toast(t("msg.badNumbers"), false); return; }
+    body.max_users = mu;
+    body.max_total_volume_gb = mv;
+  }
+  try {
+    btn && btn.setAttribute("disabled", "disabled");
+    await api("/api/admins", { method: "POST", body: JSON.stringify(body) });
+    toast(t("toast.adminCreated", { name: body.username }));
+    closeAdminModal();
+    loadAdmins();
+  } catch (err) {
+    if (err && err.message !== "auth") toast(err.message, false);
+  } finally {
+    btn && btn.removeAttribute("disabled");
+  }
+});
+
+let pwTargetId = 0;
+bind("#admins-tbody", "click", async (e) => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const act = btn.dataset.act, id = btn.dataset.id, name = btn.dataset.name;
+  if (act === "adm-pw") {
+    pwTargetId = id;
+    $("#admin-pw-uname").textContent = name;
+    const f = $("#admin-pw-form");
+    if (f) f.reset();
+    $("#admin-pw-modal").classList.remove("hidden");
+    return;
+  }
+  if (act === "adm-limits") {
+    // Two prompts, pre-filled with the current limits. Empty = unlimited,
+    // exactly what NULL means server-side.
+    const curMu = btn.parentElement.dataset.mu;
+    const curMv = btn.parentElement.dataset.mv;
+    const muRaw = prompt(t("admins.promptMaxUsers"), curMu);
+    if (muRaw === null) return;
+    const mvRaw = prompt(t("admins.promptMaxVol"), curMv);
+    if (mvRaw === null) return;
+    const body = {};
+    body.max_users = muRaw.trim() === "" ? null : Number(muRaw);
+    body.max_total_volume_gb = mvRaw.trim() === "" ? null : Number(mvRaw);
+    if (body.max_users !== null && (!Number.isFinite(body.max_users) || body.max_users < 0)) {
+      toast(t("msg.badNumbers"), false); return;
+    }
+    if (body.max_total_volume_gb !== null
+        && (!Number.isFinite(body.max_total_volume_gb) || body.max_total_volume_gb < 0)) {
+      toast(t("msg.badNumbers"), false); return;
+    }
+    try {
+      await api("/api/admins/" + id, { method: "PATCH", body: JSON.stringify(body) });
+      toast(t("toast.adminLimitsSet"));
+      loadAdmins();
+    } catch (err) {
+      if (err && err.message !== "auth") toast(err.message, false);
+    }
+    return;
+  }
+  if (act !== "adm-toggle") return;
+  const turningOn = btn.dataset.on !== "1";
+  const msg = turningOn ? t("cfm.adminEnable", { name }) : t("cfm.adminDisable", { name });
+  if (!confirm(msg)) return;
+  try {
+    await api("/api/admins/" + id, {
+      method: "PATCH", body: JSON.stringify({ is_active: turningOn }),
+    });
+    toast(turningOn ? t("toast.adminEnabled", { name }) : t("toast.adminDisabled", { name }));
+    loadAdmins();
+  } catch (err) {
+    if (err && err.message !== "auth") toast(err.message, false);
+  }
+});
+const closePwModal = () => $("#admin-pw-modal").classList.add("hidden");
+bind("#admin-pw-close", "click", closePwModal);
+bind("#admin-pw-modal", "click", (e) => { if (e.target === e.currentTarget) closePwModal(); });
+guardSubmit($("#admin-pw-form"));
+bind("#admin-pw-form", "submit", async (e) => {
+  e.preventDefault();
+  if (!pwTargetId) return;
+  const f = e.target, btn = f.querySelector('button[type="submit"]');
+  try {
+    btn && btn.setAttribute("disabled", "disabled");
+    await api("/api/admins/" + pwTargetId + "/set-password", {
+      method: "POST", body: JSON.stringify({ new_password: f.new_password.value }),
+    });
+    toast(t("toast.adminPwSet"));
+    closePwModal();
+    loadAdmins();
+  } catch (err) {
+    if (err && err.message !== "auth") toast(err.message, false);
+  } finally {
+    btn && btn.removeAttribute("disabled");
+  }
+});
+// Role change fires on change, with a confirm for the sensitive directions.
+bind("#admins-tbody", "change", async (e) => {
+  const sel = e.target.closest("select[data-act='role']");
+  if (!sel) return;
+  const id = sel.dataset.id, orig = sel.dataset.orig, next = sel.value;
+  if (next === orig) return;
+  const msg = next === "owner" ? t("cfm.adminPromote") : t("cfm.adminRole", { role: t("role." + next) });
+  if (!confirm(msg)) { sel.value = orig; return; }
+  try {
+    await api("/api/admins/" + id, { method: "PATCH", body: JSON.stringify({ role: next }) });
+    sel.dataset.orig = next;
+    toast(t("toast.adminRoleSet"));
+    loadAdmins();
+  } catch (err) {
+    sel.value = orig;
+    if (err && err.message !== "auth") toast(err.message, false);
+  }
+});
+
+// ---- TASK 001-D: user groups ----------------------------------------------
+let GROUPS = [];
+async function loadGroups() {
+  const tbody = $("#groups-tbody");
+  if (!tbody) return;
+  try {
+    GROUPS = await api("/api/groups");
+  } catch (err) {
+    if (err && err.message !== "auth") toast(err.message, false);
+    return;
+  }
+  // The toolbar filter and both modal selects share this list.
+  const filter = $("#group-filter");
+  if (filter) {
+    const keep = filter.value;
+    filter.textContent = "";
+    const all = document.createElement("option");
+    all.value = ""; all.textContent = t("users.filterAllGroups");
+    filter.appendChild(all);
+    const none = document.createElement("option");
+    none.value = "0"; none.textContent = t("users.filterNoGroup");
+    filter.appendChild(none);
+    for (const g of GROUPS) {
+      const o = document.createElement("option");
+      o.value = String(g.id);
+      o.textContent = `${g.name} (${g.total_users})`;
+      filter.appendChild(o);
+    }
+    if (keep && [...filter.options].some((o) => o.value === keep)) filter.value = keep;
+  }
+  for (const selId of ["#user-group-sel", "#edit-group-sel"]) {
+    const sel = $(selId);
+    if (!sel) continue;
+    const keep = sel.value;
+    sel.textContent = "";
+    const none = document.createElement("option");
+    none.value = ""; none.textContent = t("modal.groupNone");
+    sel.appendChild(none);
+    for (const g of GROUPS) {
+      const o = document.createElement("option");
+      o.value = String(g.id);
+      o.textContent = g.name;
+      sel.appendChild(o);
+    }
+    if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  }
+  tbody.textContent = "";
+  $("#groups-empty").classList.toggle("hidden", GROUPS.length > 0);
+  for (const g of GROUPS) {
+    const tr = document.createElement("tr");
+    const nameTd = document.createElement("td");
+    const strong = document.createElement("strong");
+    strong.textContent = g.name;
+    nameTd.appendChild(strong);
+    if (g.note) {
+      const small = document.createElement("small");
+      small.textContent = " · " + g.note;
+      nameTd.appendChild(small);
+    }
+    const defTd = document.createElement("td");
+    const bits = [];
+    if (g.default_protocols.length) bits.push(g.default_protocols.join(","));
+    if (g.default_volume_gb != null) bits.push(g.default_volume_gb + " GB");
+    if (g.default_days != null) bits.push(g.default_days + "d");
+    if (g.default_device_limit != null) bits.push("dev " + g.default_device_limit);
+    if (g.allowed_protocols.length) {
+      const allowed = document.createElement("small");
+      allowed.className = "muted";
+      allowed.textContent = bits.length ? " · " : "";
+      allowed.textContent += t("groups.allowedPre") + " " + g.allowed_protocols.join(",");
+      defTd.append(bits.length ? document.createTextNode(bits.join(" · ")) : document.createTextNode(""));
+      defTd.appendChild(allowed);
+    } else {
+      defTd.textContent = bits.join(" · ") || "\u2014";
+    }
+    const usersTd = document.createElement("td");
+    usersTd.textContent = `${g.total_users} (${t("groups.activePre")}${g.active_users}` +
+      (g.expired_users ? ` / ${t("groups.expiredPre")}${g.expired_users}` : "") + ")";
+    const actTd = document.createElement("td");
+    if (isAdmin()) {
+      const editBtn = iconBtn(t("icon.editUser"), ICONS.edit, "accent");
+      editBtn.dataset.act = "grp-edit"; editBtn.dataset.id = g.id;
+      const delBtn = iconBtn(t("icon.delete"), ICONS.trash, "bad");
+      delBtn.dataset.act = "grp-del"; delBtn.dataset.id = g.id;
+      delBtn.dataset.name = g.name;
+      actTd.append(editBtn, delBtn);
+    }
+    tr.append(nameTd, defTd, usersTd, actTd);
+    tbody.appendChild(tr);
+  }
+}
+
+function _fill_group_proto_grid(gridId, name, selected) {
+  const box = $(gridId);
+  if (!box) return;
+  box.textContent = "";
+  for (const p of Object.keys(PROTO_LABEL)) {
+    const lab = document.createElement("label");
+    lab.className = "proto-check";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.name = name;
+    cb.value = p;
+    if ((selected || []).includes(p)) cb.checked = true;
+    lab.appendChild(cb);
+    const sp = document.createElement("span");
+    sp.textContent = PROTO_LABEL[p];
+    lab.appendChild(sp);
+    box.appendChild(lab);
+  }
+}
+
+function openGroupModal(g) {
+  const f = $("#add-group-form");
+  if (!f) return;
+  f.reset();
+  const editing = !!g;
+  $("#group-edit-id").textContent = editing ? g.name : "";
+  $("#group-edit-id").dataset.id = editing ? g.id : "";
+  _fill_group_proto_grid("#group-def-protos", "def_proto", editing ? g.default_protocols : []);
+  _fill_group_proto_grid("#group-allow-protos", "allow_proto", editing ? g.allowed_protocols : []);
+  f.volume.value = editing && g.default_volume_gb != null ? g.default_volume_gb : "";
+  f.days.value = editing && g.default_days != null ? g.default_days : "";
+  f.device_limit.value = editing && g.default_device_limit != null ? g.default_device_limit : "";
+  $("#group-quota-period").value = editing ? (g.quota_period || "") : "";
+  $("#group-quota-volume").value = editing && g.quota_period_volume_gb != null ? g.quota_period_volume_gb : "";
+  $("#group-modal").classList.remove("hidden");
+}
+
+bind("#add-group-btn", "click", () => openGroupModal(null));
+bind("#groups-refresh", "click", loadGroups);
+bind("#group-modal-close", "click", () => $("#group-modal").classList.add("hidden"));
+bind("#group-modal", "click", (e) => { if (e.target === e.currentTarget) $("#group-modal").classList.add("hidden"); });
+guardSubmit($("#add-group-form"));
+bind("#add-group-form", "submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button[type="submit"]');
+  const editingId = $("#group-edit-id").dataset.id;
+  const def = Array.from(f.querySelectorAll('input[name="def_proto"]:checked')).map((c) => c.value);
+  const allow = Array.from(f.querySelectorAll('input[name="allow_proto"]:checked')).map((c) => c.value);
+  const body = {
+    name: f.name.value.trim(),
+    note: f.note.value.trim(),
+    default_protocols: def,
+    allowed_protocols: allow,
+    default_volume_gb: numInput(f.volume.value),
+    default_days: numInput(f.days.value),
+    default_device_limit: numInput(f.device_limit.value),
+  };
+  // TASK 001-F: group default periodic quota. Custom is per-user only
+  // (it needs days); the select therefore offers daily/weekly/monthly.
+  const gqp = $("#group-quota-period").value;
+  if (gqp) {
+    const gqv = numInput($("#group-quota-volume").value);
+    if (!Number.isFinite(gqv) || gqv <= 0) { toast(t("quota.needVolume"), false); return; }
+    body.quota_period = gqp;
+    body.quota_period_volume_gb = gqv;
+  } else {
+    body.quota_period = "";
+    body.quota_period_volume_gb = null;
+  }
+  try {
+    btn && btn.setAttribute("disabled", "disabled");
+    if (editingId) {
+      await api("/api/groups/" + editingId, { method: "PATCH", body: JSON.stringify(body) });
+    } else {
+      await api("/api/groups", { method: "POST", body: JSON.stringify(body) });
+    }
+    toast(t("toast.groupSaved", { name: body.name }));
+    $("#group-modal").classList.add("hidden");
+    loadGroups();
+  } catch (err) {
+    if (err && err.message !== "auth") toast(err.message, false);
+  } finally {
+    btn && btn.removeAttribute("disabled");
+  }
+});
+bind("#groups-tbody", "click", async (e) => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const g = GROUPS.find((x) => String(x.id) === String(btn.dataset.id));
+  if (btn.dataset.act === "grp-edit" && g) { openGroupModal(g); return; }
+  if (btn.dataset.act !== "grp-del") return;
+  if (!confirm(t("cfm.groupDelete", { name: btn.dataset.name }))) return;
+  try {
+    await api("/api/groups/" + btn.dataset.id, { method: "DELETE" });
+    toast(t("toast.groupDeleted"));
+    loadGroups();
+    loadUsers($("#search") ? $("#search").value.trim() : "");
+  } catch (err) {
+    if (err && err.message !== "auth") toast(err.message, false);
+  }
+});
+// The toolbar filter re-queries with group_id ("" = all, "0" = ungrouped).
+bind("#group-filter", "change", () => {
+  loadUsers($("#search") ? $("#search").value.trim() : "");
+});
+
 (async function init() {
   try {
     refreshI18nFormats();
     mountLangSwitcher("#lang-mount");
     const me = await api("/api/me");
+    ME = me;
     $("#admin-name").textContent = me.username;
+    applyRoleVisibility(me.role);
   } catch (err) {
     // A failed /api/me used to abort the whole init silently: an empty
     // dashboard, "…" as the admin name and no clue why. api() already routes
@@ -3448,5 +4038,9 @@ bind("#audit-filter", "change", () => {
   loadStats();
   loadSystem();
   loadUsers($("#search") ? $("#search").value.trim() : "");
-  loadTemplates();
+  // A read-only role (viewer) has no templates.read: skipping the load keeps
+  // the console free of a 403 the user cannot do anything about.
+  if (canReadTemplates()) loadTemplates();
+  // TASK 001-D: group list feeds the filter and both modal selects.
+  if (canReadTemplates() || isReseller()) loadGroups();
 })();

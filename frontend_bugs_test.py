@@ -17,12 +17,15 @@ import uuid
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-ROOT = r"C:\Users\mrlurix\Desktop\laptop pro\zefira"
+# The checkout this suite lives in - a disposable copy when run under
+# run_all_tests.py on a copy, so every read and child process stays inside it.
+ROOT = os.path.dirname(os.path.abspath(__file__))
 # Take the target from argv like every other suite. It used to hard-code
 # 127.0.0.1:8000, so under run_all_tests.py - which serves on 8011 - the live
 # markup checks silently probed a different server (or nothing) and the result
 # depended on whatever happened to be listening on 8000.
-BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 and sys.argv[1] else "http://127.0.0.1:8000"
+import test_isolation  # noqa: E402
+BASE = test_isolation.live_base()
 # No default password: run_all_tests.py always passes it. A real credential
 # used to live in this line, so cloning the repo shipped a working login.
 PW = sys.argv[3] if len(sys.argv) > 3 else "YOUR_PASSWORD"

@@ -98,7 +98,11 @@ for prefix, ids in (
                 "TEMPLATE_DELETE", "USER_START", "TUNNEL_SETTINGS", "NODE_CREATE", "NODE_DELETE",
                 "NODE_CHECK", "NODE_TOKEN_REVEAL", "NODE_TOKEN_REGEN", "NODE_GUIDE_DL", "INBOUND_CREATE",
                 "INBOUND_PATCH", "INBOUND_DELETE", "TG_SAVE", "TG_TEST", "SSL_ISSUE", "SSL_RENEW",
-                "AI_CREATE", "AI_PATCH"]),
+                "AI_CREATE", "AI_PATCH",
+                # TASK 001-B/D/E/F audit codes
+                "ADMIN_CREATE", "ADMIN_PW_RESET", "ADMIN_DISABLE", "ADMIN_ENABLE", "ADMIN_ROLE",
+                "ADMINS_LIST", "GROUP_CREATE", "GROUP_PATCH", "GROUP_DELETE", "BULK_OP",
+                "QUOTA_RESET"]),
 ):
     for i in ids:
         if prefix + i not in base:

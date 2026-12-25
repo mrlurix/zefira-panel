@@ -60,7 +60,8 @@ WORK = tempfile.mkdtemp(prefix="zefira_report_")
 APP = os.path.join(WORK, "app")
 os.makedirs(APP, exist_ok=True)
 for name in ("main.py", "config.py", "database.py", "security.py",
-             "protocols.py", "schemas.py", "VERSION", "templates", "static"):
+             "rbac.py", "protocols.py", "schemas.py", "VERSION",
+             "templates", "static"):
     src = os.path.join(ROOT, name)
     dst = os.path.join(APP, name)
     if os.path.isdir(src):

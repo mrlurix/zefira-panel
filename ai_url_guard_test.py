@@ -31,6 +31,7 @@ import ast
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -40,6 +41,8 @@ try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
+
+import test_isolation  # noqa: E402
 
 MAIN = os.path.join(ROOT, "main.py")
 results = []
@@ -65,7 +68,10 @@ def function_body(src, name):
 # so a token means the property broke and nothing else.
 # --------------------------------------------------------------------------
 if os.environ.get("ZEFIRA_AIURL_CHILD") == "1":
-    _src = io.open(MAIN, encoding="utf-8", newline="").read()
+    # TASK 003-R3: the parent mutates a COPY in a disposable workspace and
+    # points us at it. Falling back to MAIN keeps a manual child run working.
+    _main_path = os.environ.get("ZEFIRA_AIURL_MAIN") or MAIN
+    _src = io.open(_main_path, encoding="utf-8", newline="").read()
     _body = function_body(_src, "_ai_complete")
     _L = _body.split("\n")
     _eff = ""
@@ -206,7 +212,6 @@ check("no Request is built from a URL that is neither literal nor eff_base-deriv
 # --------------------------------------------------------------------------
 print()
 print("  --- proving the invariant fails when a branch disagrees ---")
-BACKUP = os.path.join(os.environ.get("TEMP", "."), "main_aiurl_backup.py")
 MUTATIONS = [
     ("a provider url is built from a helper eff_base does not validate",
      "GUARD:helper",
@@ -222,32 +227,36 @@ MUTATIONS = [
          '        blocked_reason = _ai_base_url_blocked(eff_base)',
          '        blocked_reason = None')),
 ]
+# TASK 003-R3: mutate a COPY in a disposable workspace, never the real
+# main.py. A crash can then only leave a temp file behind, and the next run
+# always starts from the real source - it can never read a previous run's
+# mutated file as its "original".
 original = io.open(MAIN, encoding="utf-8", newline="").read()
-io.open(BACKUP, "w", encoding="utf-8", newline="").write(original)
+WS = test_isolation.temporary_workspace("zefira_aiurl_")
+MUT_MAIN = os.path.join(WS, "main.py")
 try:
+    io.open(MUT_MAIN, "w", encoding="utf-8", newline="").write(original)
     for label, token, fn in MUTATIONS:
         broken = fn(original)
         if broken == original:
             check("goes red without this fix: %s" % label, False,
                   "the mutation did not apply")
             continue
-        io.open(MAIN, "w", encoding="utf-8", newline="").write(broken)
+        io.open(MUT_MAIN, "w", encoding="utf-8", newline="").write(broken)
         try:
             r = subprocess.run([sys.executable, os.path.abspath(__file__)],
                                capture_output=True, text=True, timeout=240,
-                               env=dict(os.environ, ZEFIRA_AIURL_CHILD="1"))
+                               env=test_isolation.subprocess_env(
+                                   ZEFIRA_AIURL_CHILD="1",
+                                   ZEFIRA_AIURL_MAIN=MUT_MAIN))
             check("goes red without this fix: %s" % label, token in r.stdout,
                   "child said %r" % (r.stdout or r.stderr).strip()[-130:])
         finally:
-            io.open(MAIN, "w", encoding="utf-8", newline="").write(original)
-    check("main.py restored byte-for-byte after mutation",
+            io.open(MUT_MAIN, "w", encoding="utf-8", newline="").write(original)
+    check("the real main.py was never touched by the mutation",
           io.open(MAIN, encoding="utf-8", newline="").read() == original)
 finally:
-    io.open(MAIN, "w", encoding="utf-8", newline="").write(original)
-    try:
-        os.remove(BACKUP)
-    except OSError:
-        pass
+    shutil.rmtree(WS, ignore_errors=True)
 
 passed = sum(1 for _n, c in results if c)
 print()

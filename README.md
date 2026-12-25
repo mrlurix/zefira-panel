@@ -1,8 +1,8 @@
-﻿# Zefira
+# Zefira
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-red.svg)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-live-brightgreen)](https://mrlurix.github.io/zefira-panel/)
-[![Pentest](https://img.shields.io/badge/pentest-129%2F129-success)](https://github.com/mrlurix/zefira-panel/blob/main/attack_test.py)
+[![Pentest](https://img.shields.io/badge/pentest-132%2F132-success)](https://github.com/mrlurix/zefira-panel/blob/main/attack_test.py)
 
 > 🌐 **Languages:** **English** · [فارسی](README.fa.md) · [中文](README.zh.md) · [Русский](README.ru.md)
 
@@ -36,7 +36,7 @@ Prefer to read it first? Download, look, then run that exact copy:
 ```bash
 d="$(mktemp -d)"                       # a private dir only you can read
 curl -fsSL -o "$d/install.sh" \
-  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.66/install.sh
+  https://raw.githubusercontent.com/mrlurix/zefira-panel/v1.15.67/install.sh
 less "$d/install.sh"
 sudo bash "$d/install.sh"
 rm -rf "$d"
@@ -46,7 +46,7 @@ rm -rf "$d"
 > straight into a root shell, so if you care which code runs as root, use the
 > second form: it lands in a directory `mktemp` just created for you (a fixed
 > `/tmp/zefira-inst` could be pre-created by another local user, and `mkdir -p`
-> succeeds silently on a directory it does not own), and the `v1.15.66` tag pins
+> succeeds silently on a directory it does not own), and the `v1.15.67` tag pins
 > the installer itself.
 >
 > The installer then clones the panel source at the release tag it ships with.
@@ -150,12 +150,18 @@ same code path if you need concurrent writers.
 
 ### Running the tests
 
-There are 63 test suites. 18 hit the running panel from the outside and
-45 are static guards that need nothing running. One command runs all 63:
+There are 72 test suites. 22 hit the running panel from the outside and
+50 are static guards that need nothing running. One command runs all 72:
 
 ```bash
 python run_all_tests.py http://127.0.0.1:8000 admin YOURPASS
 ```
+
+Run it on a copy of the repository: the harness resets the database between
+suites and refuses to touch the real `instance/` unless
+`ZEFIRA_ALLOW_REAL_INSTANCE_TESTS=1` is set explicitly. Live suites only run
+when you name the target panel explicitly (URL argument or
+`ZEFIRA_LIVE_TARGET`); there is no implicit default.
 
 Or run them one at a time, restarting the panel between suites:
 
@@ -166,6 +172,10 @@ python functional_test.py     http://127.0.0.1:8000 admin YOURPASS   # functiona
 python attack_test.py         http://127.0.0.1:8000 admin YOURPASS   # live attack probes
 python attack_quota_test.py   http://127.0.0.1:8000 admin YOURPASS   # quota / schema boundaries
 python attack_paths_test.py   http://127.0.0.1:8000 admin YOURPASS   # operator paths / restore
+python admin_rbac_test.py     http://127.0.0.1:8000 admin YOURPASS   # multi-admin + RBAC
+python user_groups_test.py    http://127.0.0.1:8000 admin YOURPASS   # user groups
+python bulk_ops_test.py    http://127.0.0.1:8000 admin YOURPASS  # bulk user operations
+python periodic_quota_test.py http://127.0.0.1:8000 admin YOURPASS  # periodic quotas
 python frontend_bugs_test.py  http://127.0.0.1:8000 admin YOURPASS   # front-end regressions
 python panel_sections_test.py http://127.0.0.1:8000 admin YOURPASS   # panel sections end-to-end
 python settings_cards_test.py http://127.0.0.1:8000 admin YOURPASS   # every settings card end-to-end
@@ -254,6 +264,11 @@ python api_response_shapes_test.py                  # API reference matches real
 python logging_format_test.py                       # the log format, plain and JSON
 python key_loss_test.py                            # a missing master key cannot be silent
 python restore_report_test.py                       # the restore report says what was lost
+python restore_integrity_test.py                    # backup/restore keeps every exported field
+python periodic_quota_concurrency_test.py           # quota accounting under concurrency
+python reseller_group_isolation_test.py             # reseller group counters are scoped
+python group_protocol_isolation_test.py             # group protocol policy on moves
+python real_instance_guard_test.py                  # tests cannot write the real instance
 python mcp_client_ip_test.py                       # an MCP call is attributed to its caller
 python client_ip_test.py                            # who a request is counted as     # the docs renderer, fed hostile strings
 ```
